@@ -37,6 +37,9 @@ public final class ControlServer {
     // The currently-connected phone we can push files to (PC -> phone). Assumes a
     // single controlling phone; a newer connection replaces the older one.
     private volatile ClientLink active;
+    // Trusted-device id and socket of that phone, so revoking it can cut it off.
+    private volatile String activeDeviceId;
+    private volatile Socket activeSocket;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile ServerSocket serverSocket;
@@ -130,14 +133,19 @@ public final class ControlServer {
             // like the phone connecting/disconnecting to the UI.
             dataChannel = isDataChannel(hello);
             link = new ClientLink(out);
-            if (!dataChannel) {
-                this.active = link; // this phone can now receive PC -> phone pushes
-            }
             // First-time pairing (session token from the QR) + the phone asked to be
             // remembered -> mint a device key. A trusted-key login can't mint more.
             String deviceKey = null;
             if (!dataChannel && presentsSessionToken(hello) && asksToBeTrusted(hello)) {
-                deviceKey = trusted.trust();
+                deviceKey = trusted.trust(fieldValue(hello, Protocol.NAME_FIELD));
+            }
+            if (!dataChannel) {
+                this.active = link; // this phone can now receive PC -> phone pushes
+                this.activeSocket = socket;
+                // Which trusted device (if any) this session belongs to.
+                String[] parts = hello.split("\\s+");
+                this.activeDeviceId = deviceKey != null ? TrustedDevices.idOf(deviceKey)
+                        : (!presentsSessionToken(hello) ? TrustedDevices.idOf(parts[1]) : null);
             }
             link.send(Protocol.okLine(capabilities())
                     + (deviceKey != null ? " " + Protocol.KEY_FIELD + deviceKey : ""));
@@ -155,10 +163,43 @@ public final class ControlServer {
             if (!dataChannel) {
                 if (active == link) {
                     active = null; // only clear if a newer client hasn't replaced us
+                    activeDeviceId = null;
+                    activeSocket = null;
                 }
                 listener.onClientDisconnected(remote);
             }
         }
+    }
+
+    /**
+     * Called when the trusted-device list was edited (by the GUI process). Drops
+     * the current phone if its device was just forgotten, so "forget" takes
+     * effect immediately instead of at its next reconnect.
+     */
+    public void onTrustChanged() {
+        String id = activeDeviceId;
+        Socket s = activeSocket;
+        if (id != null && s != null && !trusted.contains(id)) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+                // closing anyway
+            }
+        }
+    }
+
+    /** Value of a {@code name=value} HELLO field (URL-decoded), or null. */
+    private static String fieldValue(String hello, String prefix) {
+        for (String field : hello.split("\\s+")) {
+            if (field.startsWith(prefix)) {
+                try {
+                    return URLDecoder.decode(field.substring(prefix.length()), StandardCharsets.UTF_8);
+                } catch (IllegalArgumentException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     private boolean presentsSessionToken(String hello) {

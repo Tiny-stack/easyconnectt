@@ -1,6 +1,7 @@
 package com.easyconnect.pcserver.ipc;
 
 import com.easyconnect.pcserver.pairing.Pairing;
+import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.server.ServerListener;
 import com.easyconnect.pcserver.ui.MainWindow;
 
@@ -81,7 +82,8 @@ public final class GuiIpcClient {
         int port = parseInt(p[1]);
         Path filesDir = Path.of(p[2]);
         Pairing pairing = Pairing.of(token, port);
-        window = new MainWindow(pairing, filesDir, this::sendQuit, this::sendFileToPhone);
+        window = new MainWindow(pairing, filesDir, this::sendQuit, this::sendFileToPhone,
+                new TrustedDevices(TrustedDevices.defaultFile()), this::sendTrustChanged);
         window.show();
     }
 
@@ -93,6 +95,16 @@ public final class GuiIpcClient {
             out.flush();
         } catch (IOException e) {
             System.exit(0); // daemon already gone
+        }
+    }
+
+    /** The trusted-device list changed on disk: tell the daemon to re-check its live phone. */
+    private void sendTrustChanged() {
+        try {
+            out.write("TRUSTCHANGED\n");
+            out.flush();
+        } catch (IOException e) {
+            System.err.println("[gui] trust-change notify failed: " + e.getMessage());
         }
     }
 

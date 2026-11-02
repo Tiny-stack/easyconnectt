@@ -108,7 +108,7 @@ class RemoteClient(private val context: Context) {
                 s.keepAlive = true
                 s.connect(InetSocketAddress(info.host, info.port), 5000)
                 val o = s.getOutputStream()
-                o.write((Protocol.hello(info.token, trust) + "\n").toByteArray(StandardCharsets.UTF_8))
+                o.write((Protocol.hello(info.token, trust, Build.MODEL ?: "") + "\n").toByteArray(StandardCharsets.UTF_8))
                 o.flush()
                 val reply = Protocol.readLine(s.getInputStream())
                 if (reply != null && reply.startsWith("OK")) {

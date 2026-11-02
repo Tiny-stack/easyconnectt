@@ -161,6 +161,8 @@ public final class App {
         ipc.setGuiSpawner(spawnGui);
         // GUI "Send file to phone" -> daemon -> push over the phone connection.
         ipc.setSendFileHandler(server::pushFile);
+        // GUI edited the trusted-device list -> drop the phone if it was just forgotten.
+        ipc.setTrustChangedHandler(server::onTrustChanged);
 
         DesktopIntegration desktop = new DesktopIntegration();
         listener.setDelegate(new CompositeListener(ipc, desktop.notifications()));

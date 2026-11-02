@@ -12,6 +12,14 @@ data class Settings(
     val invertScroll: Boolean = false,
     /** Tapping with two fingers also right-clicks. Hold-to-right-click always works. */
     val twoFingerRightClick: Boolean = false,
+    /** Holding one finger still right-clicks. */
+    val holdRightClick: Boolean = true,
+    /**
+     * Tap, then touch again and move = press-and-drag (move windows, select).
+     * Costs a short delay before a lone tap clicks, since the click is held back
+     * until we know a second touch isn't coming.
+     */
+    val tapAndDrag: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_SENSITIVITY = 1.6f
@@ -41,6 +49,8 @@ class SettingsRepository(context: Context) {
         sensitivity = sanitizeSensitivity(prefs.getFloat(KEY_SENSITIVITY, Settings.DEFAULT_SENSITIVITY)),
         invertScroll = prefs.getBoolean(KEY_INVERT_SCROLL, false),
         twoFingerRightClick = prefs.getBoolean(KEY_TWO_FINGER_RIGHT_CLICK, false),
+        holdRightClick = prefs.getBoolean(KEY_HOLD_RIGHT_CLICK, true),
+        tapAndDrag = prefs.getBoolean(KEY_TAP_AND_DRAG, true),
     )
 
     fun setSensitivity(value: Float) {
@@ -76,6 +86,16 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(twoFingerRightClick = value)
     }
 
+    fun setHoldRightClick(value: Boolean) {
+        prefs.edit().putBoolean(KEY_HOLD_RIGHT_CLICK, value).apply()
+        _settings.value = _settings.value.copy(holdRightClick = value)
+    }
+
+    fun setTapAndDrag(value: Boolean) {
+        prefs.edit().putBoolean(KEY_TAP_AND_DRAG, value).apply()
+        _settings.value = _settings.value.copy(tapAndDrag = value)
+    }
+
     /** Restores every setting to its default. */
     fun reset() {
         prefs.edit().clear().apply()
@@ -86,5 +106,7 @@ class SettingsRepository(context: Context) {
         const val KEY_SENSITIVITY = "sensitivity"
         const val KEY_INVERT_SCROLL = "invert_scroll"
         const val KEY_TWO_FINGER_RIGHT_CLICK = "two_finger_right_click"
+        const val KEY_HOLD_RIGHT_CLICK = "hold_right_click"
+        const val KEY_TAP_AND_DRAG = "tap_and_drag"
     }
 }

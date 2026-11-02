@@ -69,6 +69,8 @@ public final class Protocol {
 
     /** HELLO field: "remember this phone" — server answers with {@code key=<deviceKey>}. */
     public static final String TRUST = "trust";
+    /** HELLO field prefix carrying the phone's URL-encoded display name (with {@code trust}). */
+    public static final String NAME_FIELD = "name=";
     /** Prefix of the device key in the OK reply. */
     public static final String KEY_FIELD = "key=";
 

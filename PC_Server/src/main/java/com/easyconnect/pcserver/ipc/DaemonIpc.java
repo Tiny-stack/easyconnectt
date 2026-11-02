@@ -53,6 +53,7 @@ public final class DaemonIpc implements ServerListener, AutoCloseable {
     private volatile Runnable onQuit = () -> {};
     private volatile Runnable guiSpawner = () -> {};
     private volatile Consumer<Path> sendFileHandler = p -> {};
+    private volatile Runnable trustChangedHandler = () -> {};
     private volatile long lastToggleNanos;
 
     public DaemonIpc(String token, int port, Path filesDir) {
@@ -75,6 +76,11 @@ public final class DaemonIpc implements ServerListener, AutoCloseable {
     /** How the daemon sends a PC-side file to the phone (usually ControlServer::pushFile). */
     public void setSendFileHandler(Consumer<Path> handler) {
         this.sendFileHandler = handler;
+    }
+
+    /** What to do when a window edited the trusted-device list (usually ControlServer::onTrustChanged). */
+    public void setTrustChangedHandler(Runnable handler) {
+        this.trustChangedHandler = handler;
     }
 
     public Path socketPath() {
@@ -142,6 +148,9 @@ public final class DaemonIpc implements ServerListener, AutoCloseable {
                 if ("QUIT".equals(trimmed)) {
                     onQuit.run();
                     return;
+                }
+                if ("TRUSTCHANGED".equals(trimmed)) {
+                    trustChangedHandler.run();
                 }
                 if (trimmed.startsWith("SENDFILE ")) {
                     // Rest of the line is a PC filesystem path (may contain spaces).

@@ -1,6 +1,7 @@
 package com.easyconnect.pcserver.ui;
 
 import com.easyconnect.pcserver.pairing.Pairing;
+import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.server.ServerListener;
 
 import javax.swing.BorderFactory;
@@ -10,7 +11,13 @@ import javax.swing.JButton;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.DefaultListModel;
+import javax.swing.JDialog;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
@@ -20,6 +27,9 @@ import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.nio.file.Path;
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -33,6 +43,8 @@ public final class MainWindow implements ServerListener {
     private final Path filesDir;
     private final Runnable onQuit;
     private final Consumer<Path> onSendFile;
+    private final TrustedDevices trusted;
+    private final Runnable onTrustChanged;
 
     private JFrame frame;
     private JLabel statusLabel;
@@ -47,11 +59,14 @@ public final class MainWindow implements ServerListener {
     private static final String CARD_QR = "qr";
     private static final String CARD_CONNECTED = "connected";
 
-    public MainWindow(Pairing pairing, Path filesDir, Runnable onQuit, Consumer<Path> onSendFile) {
+    public MainWindow(Pairing pairing, Path filesDir, Runnable onQuit, Consumer<Path> onSendFile,
+                      TrustedDevices trusted, Runnable onTrustChanged) {
         this.pairing = pairing;
         this.filesDir = filesDir;
         this.onQuit = onQuit;
         this.onSendFile = onSendFile;
+        this.trusted = trusted;
+        this.onTrustChanged = onTrustChanged;
     }
 
     public void show() {
@@ -119,6 +134,9 @@ public final class MainWindow implements ServerListener {
         sendToPhone.addActionListener(e -> chooseAndSendFile());
         this.sendToPhoneButton = sendToPhone;
 
+        JButton manageDevices = new JButton("Trusted devices…");
+        manageDevices.addActionListener(e -> showTrustedDevices());
+
         // Window X = hide (daemon keeps running). This button stops the daemon.
         JButton quit = new JButton("Quit server");
         quit.addActionListener(e -> {
@@ -135,6 +153,7 @@ public final class MainWindow implements ServerListener {
         openFolder.setAlignmentX(0.5f);
         sendToPhone.setAlignmentX(0.5f);
         quit.setAlignmentX(0.5f);
+        manageDevices.setAlignmentX(0.5f);
         south.add(statusLabel);
         south.add(javax.swing.Box.createVerticalStrut(4));
         south.add(hintLabel);
@@ -142,6 +161,8 @@ public final class MainWindow implements ServerListener {
         south.add(openFolder);
         south.add(javax.swing.Box.createVerticalStrut(6));
         south.add(sendToPhone);
+        south.add(javax.swing.Box.createVerticalStrut(6));
+        south.add(manageDevices);
         south.add(javax.swing.Box.createVerticalStrut(6));
         south.add(quit);
 
@@ -164,6 +185,76 @@ public final class MainWindow implements ServerListener {
         } catch (Exception e) {
             setStatus("Can't open folder: " + e.getMessage());
         }
+    }
+
+    /** Lists remembered phones; lets the user forget one or all of them. */
+    private void showTrustedDevices() {
+        DefaultListModel<TrustedDevices.Device> model = new DefaultListModel<>();
+        JList<TrustedDevices.Device> list = new JList<>(model);
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        DateFormat fmt = DateFormat.getDateInstance(DateFormat.MEDIUM);
+        list.setCellRenderer((l, d, i, sel, focus) -> {
+            JLabel row = new JLabel(d.name() + "  —  added "
+                    + (d.addedMillis() > 0 ? fmt.format(new Date(d.addedMillis())) : "unknown date"));
+            row.setOpaque(true);
+            row.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+            row.setBackground(sel ? l.getSelectionBackground() : l.getBackground());
+            row.setForeground(sel ? l.getSelectionForeground() : l.getForeground());
+            return row;
+        });
+
+        JLabel empty = new JLabel("No trusted devices. Scan the QR with the phone to add one.");
+        empty.setHorizontalAlignment(SwingConstants.CENTER);
+        JButton forgetOne = new JButton("Forget selected");
+        JButton forgetAll = new JButton("Forget all");
+        JButton close = new JButton("Close");
+
+        Runnable reload = () -> {
+            model.clear();
+            List<TrustedDevices.Device> all = trusted.list();
+            all.forEach(model::addElement);
+            empty.setVisible(all.isEmpty());
+            forgetAll.setEnabled(!all.isEmpty());
+            forgetOne.setEnabled(false);
+        };
+        list.addListSelectionListener(e -> forgetOne.setEnabled(list.getSelectedValue() != null));
+        forgetOne.addActionListener(e -> {
+            TrustedDevices.Device d = list.getSelectedValue();
+            if (d != null && confirm("Forget \"" + d.name() + "\"? It will have to scan the QR again.")) {
+                trusted.revoke(d.id());
+                onTrustChanged.run();
+                reload.run();
+            }
+        });
+        forgetAll.addActionListener(e -> {
+            if (confirm("Forget ALL trusted devices? Every phone will have to scan the QR again.")) {
+                trusted.clear();
+                onTrustChanged.run();
+                reload.run();
+            }
+        });
+
+        JDialog dialog = new JDialog(frame, "Trusted devices", true);
+        close.addActionListener(e -> dialog.dispose());
+        JPanel buttons = new JPanel();
+        buttons.add(forgetOne);
+        buttons.add(forgetAll);
+        buttons.add(close);
+        JPanel body = new JPanel(new BorderLayout(0, 8));
+        body.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        body.add(empty, BorderLayout.NORTH);
+        body.add(new JScrollPane(list), BorderLayout.CENTER);
+        body.add(buttons, BorderLayout.SOUTH);
+        dialog.setContentPane(body);
+        dialog.setSize(440, 320);
+        dialog.setLocationRelativeTo(frame);
+        reload.run();
+        dialog.setVisible(true);
+    }
+
+    private boolean confirm(String message) {
+        return JOptionPane.showConfirmDialog(frame, message, "Trusted devices",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.OK_OPTION;
     }
 
     /** Pick a PC file and hand it to the daemon to push to the phone. */

@@ -1,6 +1,7 @@
 package us.easyconnect.pcremote.net
 
 import java.io.InputStream
+import java.net.URLEncoder
 
 /** Connection coordinates decoded from the pairing QR: {@code tcr://host:port/token}. */
 data class PairInfo(val host: String, val port: Int, val token: String) {
@@ -58,8 +59,10 @@ object Protocol {
     fun pushErr(reason: String) = "PUSHERR $reason"
 
     /** [token] is the QR session token or a saved device key; [trust] asks the PC to remember us. */
-    fun hello(token: String, trust: Boolean = false) =
-        "HELLO $token v$VERSION" + if (trust) " trust" else ""
+    fun hello(token: String, trust: Boolean = false, deviceName: String = "") =
+        "HELLO $token v$VERSION" + if (trust) {
+            " trust" + if (deviceName.isNotBlank()) " name=" + URLEncoder.encode(deviceName, "UTF-8") else ""
+        } else ""
 
     /**
      * Handshake for a short-lived second connection used only to upload a file.

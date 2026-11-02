@@ -56,6 +56,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -227,6 +229,20 @@ private fun SettingsScreen(repo: SettingsRepository, onBack: () -> Unit) {
         )
 
         SettingSwitch(
+            title = "Hold to right-click",
+            subtitle = "Press and hold one finger still to right-click",
+            checked = s.holdRightClick,
+            onChange = { repo.setHoldRightClick(it) }
+        )
+
+        SettingSwitch(
+            title = "Tap-and-drag",
+            subtitle = "Tap, then touch and move to drag windows. A single tap clicks a moment later",
+            checked = s.tapAndDrag,
+            onChange = { repo.setTapAndDrag(it) }
+        )
+
+        SettingSwitch(
             title = "Two-finger tap = right-click",
             subtitle = "Extra option — holding one finger still right-clicks too",
             checked = s.twoFingerRightClick,
@@ -372,7 +388,6 @@ private fun TouchpadScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var typed by remember { mutableStateOf("") }
-    var lastTapTime by remember { mutableStateOf(0L) }
     // Held as a State (not unwrapped with `by`) so the long-lived pointerInput
     // loop below reads fresh values live, instead of capturing them once and
     // needing a restart whenever a setting changes.
@@ -463,16 +478,50 @@ private fun TouchpadScreen(
                             accY -= my
                         }
                     }
+                    // Tap-and-drag: a lone tap does NOT click right away. Its click
+                    // waits doubleTapMs; if a second touch lands first, that touch
+                    // becomes a double-click or a press-and-drag instead. Clicking
+                    // eagerly and then pressing for the drag made the OS see a
+                    // double-click (maximizing the window under the cursor).
+                    var pendingClick: Job? = null
+                    var lastTapTime = 0L // only for the tap-and-drag-off path
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         accX = 0f; accY = 0f
+                        val cfg = settingsState.value
+                        // A previous tap's click is still waiting -> this touch may be
+                        // the second half of a double-tap or the start of a drag.
+                        val heldClick = pendingClick?.isActive == true
+                        pendingClick?.cancel()
+                        pendingClick = null
+                        // Release the held click when this touch turns out to be
+                        // something else (scroll, right-click, ...).
+                        fun flushHeldClick() {
+                            if (heldClick) client.click(Protocol.LEFT)
+                        }
+                        fun registerTap() {
+                            when {
+                                heldClick -> client.doubleClick(Protocol.LEFT)
+                                cfg.tapAndDrag -> pendingClick = scope.launch {
+                                    delay(doubleTapMs)
+                                    client.click(Protocol.LEFT)
+                                }
+                                down.uptimeMillis - lastTapTime <= doubleTapMs -> {
+                                    client.doubleClick(Protocol.LEFT)
+                                    lastTapTime = 0L
+                                }
+                                else -> {
+                                    client.click(Protocol.LEFT)
+                                    lastTapTime = down.uptimeMillis
+                                }
+                            }
+                        }
+
                         var travel = 0f
-                        // Second touch shortly after a tap: moving now is
-                        // tap-and-drag (hold left button), not a plain move.
-                        val secondTap = lastTapTime != 0L &&
-                            down.uptimeMillis - lastTapTime <= doubleTapMs
                         var dragDx = 0f
                         var dragDy = 0f
+                        // After a tap, holding still must not turn into a right-click:
+                        // it's the "tap-and-hold" half of tap-and-drag, so wait for it.
                         val outcome = withTimeoutOrNull(longPressMs) {
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -487,7 +536,7 @@ private fun TouchpadScreen(
                                 travel += abs(d.x) + abs(d.y)
                                 if (travel > slop) {
                                     c.consume()
-                                    if (secondTap) {
+                                    if (heldClick) {
                                         dragDx = d.x; dragDy = d.y
                                         return@withTimeoutOrNull "hold-drag"
                                     }
@@ -497,8 +546,9 @@ private fun TouchpadScreen(
                             }
                             @Suppress("UNREACHABLE_CODE") "tap"
                         }
-                        when (outcome) {
-                            "scroll" -> { // two fingers down -> trackpad scroll (or two-finger tap)
+                        when {
+                            outcome == "scroll" -> { // two fingers down -> trackpad scroll (or two-finger tap)
+                                flushHeldClick()
                                 val hScroll = Protocol.CAP_HSCROLL in client.server.caps
                                 var scrollAccY = 0f
                                 var scrollAccX = 0f
@@ -542,25 +592,10 @@ private fun TouchpadScreen(
                                     client.click(Protocol.RIGHT)
                                 }
                             }
-                            null -> { // held without moving -> right click
-                                client.click(Protocol.RIGHT)
-                                do {
-                                    val e = awaitPointerEvent()
-                                    e.changes.forEach { it.consume() }
-                                } while (e.changes.any { it.pressed })
-                            }
-                            "tap" -> {
-                                val now = down.uptimeMillis
-                                if (now - lastTapTime <= doubleTapMs) {
-                                    client.doubleClick(Protocol.LEFT)
-                                    lastTapTime = 0L
-                                } else {
-                                    client.click(Protocol.LEFT)
-                                    lastTapTime = now
-                                }
-                            }
-                            "hold-drag" -> { // tap, then touch + move = drag with left held
-                                lastTapTime = 0L
+                            outcome == "tap" -> registerTap()
+                            outcome == "hold-drag" || (outcome == null && heldClick) -> {
+                                // tap, then touch + move (or touch + hold) = drag with left held.
+                                // The tap's own click was never sent, so the OS sees one press.
                                 client.down(Protocol.LEFT)
                                 try {
                                     emit(dragDx, dragDy)
@@ -576,7 +611,32 @@ private fun TouchpadScreen(
                                     client.up(Protocol.LEFT)
                                 }
                             }
-                            "drag" -> {
+                            outcome == null && cfg.holdRightClick -> { // held without moving -> right click
+                                client.click(Protocol.RIGHT)
+                                do {
+                                    val e = awaitPointerEvent()
+                                    e.changes.forEach { it.consume() }
+                                } while (e.changes.any { it.pressed })
+                            }
+                            outcome == null -> {
+                                // Hold-to-right-click is off: a long press is just a slow
+                                // touch — moving drags the pointer, lifting still taps.
+                                var moved = false
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val c = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
+                                    if (!c.pressed) {
+                                        if (!moved) registerTap()
+                                        break
+                                    }
+                                    val d = c.positionChange()
+                                    travel += abs(d.x) + abs(d.y)
+                                    if (travel > slop) moved = true
+                                    if (moved) emit(d.x, d.y)
+                                    c.consume()
+                                }
+                            }
+                            else -> { // "drag"
                                 while (true) {
                                     val ev = awaitPointerEvent()
                                     val c = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
@@ -591,14 +651,13 @@ private fun TouchpadScreen(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                "Drag to move  ·  tap = click  ·  double-tap = double-click\n" +
-                    "tap then drag = hold & drag  ·  hold = right-click\n" +
-                    "two fingers = scroll" +
-                    if (settingsState.value.twoFingerRightClick) {
-                        "\ntwo-finger tap = right-click"
-                    } else {
-                        ""
-                    },
+                buildList {
+                    add("Drag to move  ·  tap = click  ·  double-tap = double-click")
+                    if (settingsState.value.tapAndDrag) add("tap, then drag = hold & drag")
+                    if (settingsState.value.holdRightClick) add("hold = right-click")
+                    add("two fingers = scroll")
+                    if (settingsState.value.twoFingerRightClick) add("two-finger tap = right-click")
+                }.joinToString("\n"),
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
