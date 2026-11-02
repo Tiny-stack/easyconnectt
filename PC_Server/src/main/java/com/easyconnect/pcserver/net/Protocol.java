@@ -67,6 +67,11 @@ public final class Protocol {
     /** HELLO marker for a bulk-upload data channel (see the class docs). */
     public static final String DATA = "data";
 
+    /** HELLO field: "remember this phone" — server answers with {@code key=<deviceKey>}. */
+    public static final String TRUST = "trust";
+    /** Prefix of the device key in the OK reply. */
+    public static final String KEY_FIELD = "key=";
+
     /** Current wire-protocol version, advertised in the handshake. */
     public static final int VERSION = 3;
 

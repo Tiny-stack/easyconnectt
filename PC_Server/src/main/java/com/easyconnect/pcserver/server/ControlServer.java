@@ -2,6 +2,7 @@ package com.easyconnect.pcserver.server;
 
 import com.easyconnect.pcserver.input.InputController;
 import com.easyconnect.pcserver.net.Protocol;
+import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.transfer.FileReceiver;
 
 import java.io.IOException;
@@ -28,6 +29,7 @@ public final class ControlServer {
     private final InputController input;
     private final FileReceiver files;
     private final ServerListener listener;
+    private final TrustedDevices trusted;
 
     private static final boolean DEBUG = Boolean.getBoolean("pcremote.debug");
     private long moveLogCount;
@@ -40,8 +42,10 @@ public final class ControlServer {
     private volatile ServerSocket serverSocket;
     private volatile int port = -1;
 
-    public ControlServer(String token, InputController input, FileReceiver files, ServerListener listener) {
+    public ControlServer(String token, InputController input, FileReceiver files,
+                         ServerListener listener, TrustedDevices trusted) {
         this.token = token;
+        this.trusted = trusted;
         this.input = input;
         this.files = files;
         this.listener = listener;
@@ -129,7 +133,14 @@ public final class ControlServer {
             if (!dataChannel) {
                 this.active = link; // this phone can now receive PC -> phone pushes
             }
-            link.send(Protocol.okLine(capabilities()));
+            // First-time pairing (session token from the QR) + the phone asked to be
+            // remembered -> mint a device key. A trusted-key login can't mint more.
+            String deviceKey = null;
+            if (!dataChannel && presentsSessionToken(hello) && asksToBeTrusted(hello)) {
+                deviceKey = trusted.trust();
+            }
+            link.send(Protocol.okLine(capabilities())
+                    + (deviceKey != null ? " " + Protocol.KEY_FIELD + deviceKey : ""));
             if (!dataChannel) {
                 listener.onClientConnected(remote);
             }
@@ -148,6 +159,20 @@ public final class ControlServer {
                 listener.onClientDisconnected(remote);
             }
         }
+    }
+
+    private boolean presentsSessionToken(String hello) {
+        String[] parts = hello.split("\\s+");
+        return parts.length >= 2 && constantTimeEquals(token, parts[1]);
+    }
+
+    private static boolean asksToBeTrusted(String hello) {
+        for (String field : hello.split("\\s+")) {
+            if (Protocol.TRUST.equals(field)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True if the HELLO marks this connection as a bulk-upload data channel. */
@@ -179,7 +204,7 @@ public final class ControlServer {
         String[] parts = hello.split("\\s+");
         return parts.length >= 2
                 && Protocol.HELLO.equals(parts[0])
-                && constantTimeEquals(token, parts[1]);
+                && (constantTimeEquals(token, parts[1]) || trusted.isTrusted(parts[1]));
     }
 
     private void dispatch(String line, InputStream in, ClientLink link) throws IOException {

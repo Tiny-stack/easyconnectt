@@ -25,7 +25,12 @@ data class PairInfo(val host: String, val port: Int, val token: String) {
 }
 
 /** Parsed result of the server's handshake reply: its protocol version + capabilities. */
-data class ServerHello(val version: Int, val caps: Set<String>)
+data class ServerHello(
+    val version: Int,
+    val caps: Set<String>,
+    /** Long-lived device key, present only when we asked to be trusted and the PC agreed. */
+    val key: String? = null
+)
 
 /** Builds the newline-terminated command lines understood by the PC server. */
 object Protocol {
@@ -52,7 +57,9 @@ object Protocol {
     fun pushOk(name: String) = "PUSHOK $name"
     fun pushErr(reason: String) = "PUSHERR $reason"
 
-    fun hello(token: String) = "HELLO $token v$VERSION"
+    /** [token] is the QR session token or a saved device key; [trust] asks the PC to remember us. */
+    fun hello(token: String, trust: Boolean = false) =
+        "HELLO $token v$VERSION" + if (trust) " trust" else ""
 
     /**
      * Handshake for a short-lived second connection used only to upload a file.
@@ -69,14 +76,16 @@ object Protocol {
     fun parseServerHello(reply: String): ServerHello {
         var version = 0
         var caps = emptySet<String>()
+        var key: String? = null
         for (tok in reply.split(' ')) {
             when {
                 tok.startsWith("v") -> tok.drop(1).toIntOrNull()?.let { version = it }
                 tok.startsWith("caps=") -> caps = tok.removePrefix("caps=")
                     .split(',').filter { it.isNotBlank() }.toSet()
+                tok.startsWith("key=") -> key = tok.removePrefix("key=").ifBlank { null }
             }
         }
-        return ServerHello(version, caps)
+        return ServerHello(version, caps, key)
     }
     fun move(dx: Int, dy: Int) = "M $dx $dy"
     fun click(button: String) = "C $button"

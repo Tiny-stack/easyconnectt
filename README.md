@@ -21,6 +21,7 @@ device can connect (other phones on the same Wi-Fi are locked out).
 - **Typing** — send text to the PC.
 - **File transfer** — push a file from the phone into `~/PC Remote Files/`.
 - **QR pairing** — connection is gated by a per-session token embedded in the QR.
+- **Trusted devices** — scan once; the phone is remembered and the app reconnects automatically on launch.
 - **Small builds** — PC ships a jlink'd runtime (~52 MB vs ~300 MB JDK); Android
   APK is R8-minified and resource-shrunk.
 
@@ -57,7 +58,8 @@ Open the app → **Scan QR to connect** → point at the PC window → control i
 
 ## Roadmap
 
-- Trusted devices (persist the token to auto-reconnect without rescanning).
+- Trusted-device management UI on the PC (revoke one phone; today it's all-or-nothing via `--forget-devices`).
+- Auto-discovery (mDNS) so a saved PC is found even if its LAN IP changes.
 - TLS / encrypted transport.
 - Two-finger scroll gesture on the trackpad surface.
 

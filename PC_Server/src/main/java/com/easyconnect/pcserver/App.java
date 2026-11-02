@@ -5,6 +5,7 @@ import com.easyconnect.pcserver.ipc.DaemonIpc;
 import com.easyconnect.pcserver.ipc.GuiIpcClient;
 import com.easyconnect.pcserver.ipc.IpcPaths;
 import com.easyconnect.pcserver.pairing.Pairing;
+import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.platform.DesktopIntegration;
 import com.easyconnect.pcserver.platform.SelfLauncher;
 import com.easyconnect.pcserver.server.CompositeListener;
@@ -45,6 +46,11 @@ public final class App {
     }
 
     public static void main(String[] args) throws Exception {
+        if (hasFlag(args, "--forget-devices")) {
+            new TrustedDevices(TrustedDevices.defaultFile()).clear();
+            System.out.println("Forgot all trusted phones; restart the server if it is running.");
+            return;
+        }
         if (hasFlag(args, "--selftest")) {
             selfTest();
             return;
@@ -71,6 +77,8 @@ public final class App {
             return;
         }
 
+        TrustedDevices trusted = new TrustedDevices(TrustedDevices.defaultFile());
+
         int port = intFlag(args, "--port", DEFAULT_PORT);
         Path filesDir = Paths.get(System.getProperty("user.home"), "PC Remote Files");
         InputController input = new InputController();
@@ -78,7 +86,7 @@ public final class App {
 
         String token = Pairing.randomToken();
         ForwardingListener listener = new ForwardingListener();
-        ControlServer server = new ControlServer(token, input, files, listener);
+        ControlServer server = new ControlServer(token, input, files, listener, trusted);
 
         int boundPort = server.start(port);
         Pairing pairing = Pairing.of(token, boundPort);

@@ -49,6 +49,28 @@ server -> DENIED               (wrong token; server closes the socket)
 > **Upgrade note:** the v0→v1 change to the handshake line requires the PC server
 > and phone app to be rebuilt together. From v1 onward, version skew is graceful.
 
+## Trusted devices (remember this phone)
+
+The per-launch session token only works until the PC restarts. To reconnect
+without rescanning, the phone asks to be remembered during its first pairing:
+
+```
+client -> HELLO <sessionToken> v3 trust
+server -> OK v3 caps=… key=<deviceKey>     (128-bit, minted per phone)
+```
+
+- The phone stores `<deviceKey>` plus the PC's host/port, and on later launches
+  sends `HELLO <deviceKey> v3`. The server accepts the session token **or** any
+  trusted device key in that same field.
+- Only a session-token login can mint a key (a device key can't create more),
+  and data channels never do.
+- The PC stores only a SHA-256 hash of each key, in
+  `$XDG_CONFIG_HOME|~/.config|%APPDATA%/pcremote/trusted_devices` (mode 600).
+- Revoke everything with `PCServer --forget-devices` (then restart the server);
+  a phone presenting a revoked key gets `DENIED` and drops its saved key.
+- Old servers ignore the extra `trust` field and never send `key=`, so the phone
+  simply isn't remembered.
+
 ## Input commands (client → server, no reply)
 
 | Line              | Action                                  |

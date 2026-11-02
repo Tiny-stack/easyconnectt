@@ -94,8 +94,11 @@ class RemoteClient(private val context: Context) {
     @Volatile var server: ServerHello = ServerHello(0, emptySet())
         private set
 
-    /** Opens the socket and performs the token handshake. */
-    suspend fun connect(info: PairInfo) {
+    /**
+     * Opens the socket and performs the token handshake. With [trust], the PC is
+     * asked to remember this phone; on success [server] carries the device key.
+     */
+    suspend fun connect(info: PairInfo, trust: Boolean = false) {
         _state.value = ConnState.Connecting
         withContext(Dispatchers.IO) {
             try {
@@ -105,7 +108,7 @@ class RemoteClient(private val context: Context) {
                 s.keepAlive = true
                 s.connect(InetSocketAddress(info.host, info.port), 5000)
                 val o = s.getOutputStream()
-                o.write((Protocol.hello(info.token) + "\n").toByteArray(StandardCharsets.UTF_8))
+                o.write((Protocol.hello(info.token, trust) + "\n").toByteArray(StandardCharsets.UTF_8))
                 o.flush()
                 val reply = Protocol.readLine(s.getInputStream())
                 if (reply != null && reply.startsWith("OK")) {

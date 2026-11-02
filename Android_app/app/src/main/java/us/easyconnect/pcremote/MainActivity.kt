@@ -65,12 +65,14 @@ import us.easyconnect.pcremote.net.Protocol
 import us.easyconnect.pcremote.net.RemoteClient
 import us.easyconnect.pcremote.settings.Settings
 import us.easyconnect.pcremote.settings.SettingsRepository
+import us.easyconnect.pcremote.settings.TrustedPcRepository
 import us.easyconnect.pcremote.ui.PcRemoteTheme
 
 class MainActivity : ComponentActivity() {
 
     private val client: RemoteClient by lazy { (application as PcRemoteApp).client }
     private val settings: SettingsRepository by lazy { (application as PcRemoteApp).settings }
+    private val trustedPc: TrustedPcRepository by lazy { (application as PcRemoteApp).trustedPc }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             PcRemoteTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    RootScreen(client, settings)
+                    RootScreen(client, settings, trustedPc)
                 }
             }
         }
@@ -111,7 +113,12 @@ private const val MAX_FILE_BYTES = 5500L * 1024 * 1024
 private const val SCROLL_STEP = 32f
 
 @Composable
-private fun RootScreen(client: RemoteClient, settingsRepo: SettingsRepository) {
+private fun RootScreen(
+    client: RemoteClient,
+    settingsRepo: SettingsRepository,
+    trustedRepo: TrustedPcRepository
+) {
+    val saved by trustedRepo.pc.collectAsStateWithLifecycle()
     val state by client.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -123,6 +130,16 @@ private fun RootScreen(client: RemoteClient, settingsRepo: SettingsRepository) {
     val connected = state is ConnState.Connected
     LaunchedEffect(connected) {
         if (connected) ConnectionService.start(context) else ConnectionService.stop(context)
+    }
+
+    // Reconnect to the remembered PC on app open (once per process). If the PC
+    // answers DENIED it no longer trusts us (forgot devices) — drop the stale key.
+    LaunchedEffect(Unit) {
+        val pc = saved
+        if (pc != null && state is ConnState.Disconnected && trustedRepo.takeAutoConnect()) {
+            client.connect(pc)
+            if (client.state.value is ConnState.Denied) trustedRepo.forget()
+        }
     }
 
     // Toast when the PC pushes a file to us (it's saved to Downloads).
@@ -145,7 +162,24 @@ private fun RootScreen(client: RemoteClient, settingsRepo: SettingsRepository) {
         )
         else -> PairScreen(
             state = s,
-            onPaired = { info -> scope.launch { client.connect(info) } },
+            saved = saved,
+            onPaired = { info ->
+                scope.launch {
+                    // Ask the PC to remember us; keep the device key it returns.
+                    client.connect(info, trust = true)
+                    val key = client.server.key
+                    if (client.state.value is ConnState.Connected && key != null) {
+                        trustedRepo.save(PairInfo(info.host, info.port, key))
+                    }
+                }
+            },
+            onReconnect = { pc ->
+                scope.launch {
+                    client.connect(pc)
+                    if (client.state.value is ConnState.Denied) trustedRepo.forget()
+                }
+            },
+            onForget = { trustedRepo.forget() },
             onOpenSettings = { showSettings = true }
         )
     }
@@ -227,7 +261,14 @@ private fun SettingSwitch(
 }
 
 @Composable
-private fun PairScreen(state: ConnState, onPaired: (PairInfo) -> Unit, onOpenSettings: () -> Unit) {
+private fun PairScreen(
+    state: ConnState,
+    saved: PairInfo?,
+    onPaired: (PairInfo) -> Unit,
+    onReconnect: (PairInfo) -> Unit,
+    onForget: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     val context = LocalContext.current
 
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
@@ -283,22 +324,38 @@ private fun PairScreen(state: ConnState, onPaired: (PairInfo) -> Unit, onOpenSet
                 Text("Connecting…")
             }
 
-            is ConnState.Denied -> StatusLine("Code rejected — scan a fresh QR from the PC.", true)
+            is ConnState.Denied -> StatusLine("PC rejected this phone — scan a fresh QR from the PC.", true)
             is ConnState.Failed -> StatusLine("Couldn't connect: ${state.reason}", true)
             else -> {}
         }
 
         Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
-                val granted = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.CAMERA
-                ) == PackageManager.PERMISSION_GRANTED
-                if (granted) launchScan() else permissionLauncher.launch(Manifest.permission.CAMERA)
-            },
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) {
-            Text("Scan QR to connect", fontSize = 16.sp)
+        if (saved != null && state !is ConnState.Connecting) {
+            Button(
+                onClick = { onReconnect(saved) },
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) {
+                Text("Reconnect to ${saved.host}", fontSize = 16.sp)
+            }
+            TextButton(onClick = onForget) { Text("Forget this PC") }
+            Spacer(Modifier.height(8.dp))
+        }
+        val onScanClick = {
+            val granted = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CAMERA
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) launchScan() else permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+        val scanModifier = Modifier.fillMaxWidth().height(52.dp)
+        // Reconnect is the primary action when a PC is remembered; scanning pairs a new one.
+        if (saved == null) {
+            Button(onClick = onScanClick, modifier = scanModifier) {
+                Text("Scan QR to connect", fontSize = 16.sp)
+            }
+        } else {
+            OutlinedButton(onClick = onScanClick, modifier = scanModifier) {
+                Text("Scan a different PC", fontSize = 16.sp)
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -410,6 +467,12 @@ private fun TouchpadScreen(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         accX = 0f; accY = 0f
                         var travel = 0f
+                        // Second touch shortly after a tap: moving now is
+                        // tap-and-drag (hold left button), not a plain move.
+                        val secondTap = lastTapTime != 0L &&
+                            down.uptimeMillis - lastTapTime <= doubleTapMs
+                        var dragDx = 0f
+                        var dragDy = 0f
                         val outcome = withTimeoutOrNull(longPressMs) {
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -423,8 +486,12 @@ private fun TouchpadScreen(
                                 val d = c.positionChange()
                                 travel += abs(d.x) + abs(d.y)
                                 if (travel > slop) {
-                                    emit(d.x, d.y)
                                     c.consume()
+                                    if (secondTap) {
+                                        dragDx = d.x; dragDy = d.y
+                                        return@withTimeoutOrNull "hold-drag"
+                                    }
+                                    emit(d.x, d.y)
                                     return@withTimeoutOrNull "drag"
                                 }
                             }
@@ -492,6 +559,23 @@ private fun TouchpadScreen(
                                     lastTapTime = now
                                 }
                             }
+                            "hold-drag" -> { // tap, then touch + move = drag with left held
+                                lastTapTime = 0L
+                                client.down(Protocol.LEFT)
+                                try {
+                                    emit(dragDx, dragDy)
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val c = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
+                                        if (!c.pressed) break
+                                        emit(c.positionChange().x, c.positionChange().y)
+                                        c.consume()
+                                    }
+                                } finally {
+                                    // Never leave the button stuck down, even if cancelled.
+                                    client.up(Protocol.LEFT)
+                                }
+                            }
                             "drag" -> {
                                 while (true) {
                                     val ev = awaitPointerEvent()
@@ -508,7 +592,8 @@ private fun TouchpadScreen(
         ) {
             Text(
                 "Drag to move  ·  tap = click  ·  double-tap = double-click\n" +
-                    "hold = right-click  ·  two fingers = scroll" +
+                    "tap then drag = hold & drag  ·  hold = right-click\n" +
+                    "two fingers = scroll" +
                     if (settingsState.value.twoFingerRightClick) {
                         "\ntwo-finger tap = right-click"
                     } else {
