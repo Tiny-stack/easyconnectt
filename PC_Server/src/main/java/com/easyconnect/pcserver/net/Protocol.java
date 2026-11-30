@@ -38,6 +38,14 @@ import java.nio.charset.StandardCharsets;
  *   SC &lt;amount&gt;       scroll wheel     (negative = up)
  *   SCH &lt;amount&gt;      horizontal scroll (negative = left; needs "hscroll" cap)
  *   K  &lt;text...&gt;      type unicode text
+ *   KD &lt;key&gt;          key press        (needs "keys" cap; names in KeyCodes)
+ *   KU &lt;key&gt;          key release
+ *   PAD &lt;0|1&gt;         unplug / plug the virtual gamepad (needs "gamepad" cap)
+ *   GB &lt;button&gt; &lt;0|1&gt; gamepad button release / press
+ *   GS &lt;L|R&gt; &lt;x&gt; &lt;y&gt; gamepad stick    (-32767..32767, positive y = down)
+ *   GT &lt;L|R&gt; &lt;value&gt;  gamepad trigger  (0..255)
+ *   RESET            release everything this connection is holding
+ *   MAXFILE &lt;bytes&gt;  largest file the phone accepts (needs "maxfile" cap)
  *   PING             -> server replies "PONG"
  *
  * File transfer (client -> server):
@@ -64,6 +72,11 @@ public final class Protocol {
     public static final String PUSH_OK  = "PUSHOK";
     public static final String PUSH_ERR = "PUSHERR";
 
+    /** Client -> server: "MAXFILE <bytes>", the largest push the phone accepts (0 = no limit). */
+    public static final String MAXFILE = "MAXFILE";
+    /** Prefix of the server's own receive limit, in bytes, in the OK reply (absent = no limit). */
+    public static final String MAXFILE_FIELD = "maxfile=";
+
     /** HELLO marker for a bulk-upload data channel (see the class docs). */
     public static final String DATA = "data";
 
@@ -75,15 +88,18 @@ public final class Protocol {
     public static final String KEY_FIELD = "key=";
 
     /** Current wire-protocol version, advertised in the handshake. */
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     // Capability tokens advertised in the handshake. Add new ones here as
-    // features land (e.g. "video", "gamepad"); older peers simply ignore
+    // features land (e.g. "video"); older peers simply ignore
     // capabilities they don't recognise.
     public static final String CAP_INPUT   = "input";
     public static final String CAP_FILE    = "file";
     public static final String CAP_HSCROLL = "hscroll";
     public static final String CAP_PUSH    = "push";  // server can send files to the phone
+    public static final String CAP_KEYS    = "keys";  // KD / KU / RESET and X1/X2 mouse buttons
+    public static final String CAP_GAMEPAD = "gamepad"; // PAD / GB / GS / GT
+    public static final String CAP_MAXFILE = "maxfile"; // MAXFILE, and maxfile= in the OK reply
 
     /** URI scheme encoded into the pairing QR: {@code tcr://host:port/tokenHex}. */
     public static final String QR_SCHEME = "tcr";

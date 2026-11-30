@@ -284,6 +284,7 @@ older phone.
 |---|---|
 | Max size (phone → PC) | ~5.5 GB sanity cap (`MAX_FILE_BYTES`); streamed, never buffered in RAM |
 | Max size (PC → phone) | no hard cap; streamed, never buffered in RAM |
+| Receiver's own limit | optional, off by default; set in the phone's Settings and the PC window's "Max receive size". See [PROTOCOL.md](../PROTOCOL.md#receive-size-limits-and-computer-name) |
 | Unknown source size (phone) | send refused — the length-prefixed header needs an exact count |
 | Source shorter than declared | send aborts and drops the connection; the header already promised N bytes, so continuing would desync |
 | Path traversal | PC sanitises the name; `/`, `..`, control chars stripped |

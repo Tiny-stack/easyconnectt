@@ -16,8 +16,11 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- appCategory="game": lets phone game modes pick the app up, so their own
+         touch lock can be used on controller layouts. Ignored below Android 8. -->
     <application
         android:name=".PcRemoteApp"
+        android:appCategory="game"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -28,7 +31,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
             android:theme="@style/Theme.PCRemote">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

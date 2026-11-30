@@ -1,10 +1,17 @@
 package us.easyconnect.pcremote.net
 
 import java.io.InputStream
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 /** Connection coordinates decoded from the pairing QR: {@code tcr://host:port/token}. */
-data class PairInfo(val host: String, val port: Int, val token: String) {
+data class PairInfo(
+    val host: String,
+    val port: Int,
+    val token: String,
+    /** The PC's computer name, once it has told us (the QR doesn't carry it). */
+    val name: String = ""
+) {
     companion object {
         /** Parses a scanned QR payload, or returns null if it isn't a valid pairing URI. */
         fun parse(raw: String): PairInfo? {
@@ -30,7 +37,11 @@ data class ServerHello(
     val version: Int,
     val caps: Set<String>,
     /** Long-lived device key, present only when we asked to be trusted and the PC agreed. */
-    val key: String? = null
+    val key: String? = null,
+    /** The PC's computer name; null from older servers. */
+    val name: String? = null,
+    /** Largest file the PC accepts, in bytes; 0 = no limit. */
+    val maxFileBytes: Long = 0
 )
 
 /** Builds the newline-terminated command lines understood by the PC server. */
@@ -40,14 +51,20 @@ object Protocol {
     const val MIDDLE = "M"
 
     /** Wire-protocol version this client speaks. */
-    const val VERSION = 3
+    const val VERSION = 4
 
     // Capability tokens the server may advertise; check membership before using
     // a feature so this client stays compatible with older/newer servers.
     const val CAP_INPUT = "input"
     const val CAP_FILE = "file"
+    const val CAP_MAXFILE = "maxfile"    // server honours MAXFILE and reports its own limit
     const val CAP_HSCROLL = "hscroll"
     const val CAP_PUSH = "push"          // server can send files to this phone
+    const val CAP_KEYS = "keys"          // key down/up, extra mouse buttons, RESET
+    const val CAP_GAMEPAD = "gamepad"    // virtual gamepad (Linux server)
+
+    /** Tells the PC the largest file we accept, in bytes (0 = no limit). */
+    fun maxFile(bytes: Long) = "MAXFILE $bytes"
 
     /** Liveness probe; the server answers "PONG". Used by the heartbeat. */
     const val PING = "PING"
@@ -71,6 +88,12 @@ object Protocol {
      */
     fun helloData(token: String) = "HELLO $token v$VERSION data"
 
+    private fun decodeName(encoded: String): String? = try {
+        URLDecoder.decode(encoded, "UTF-8").trim().ifEmpty { null }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
     /**
      * Parses a handshake reply like {@code "OK v1 caps=input,file"}. Any reply
      * beginning with "OK" is a success; missing version/caps default sensibly so
@@ -80,15 +103,20 @@ object Protocol {
         var version = 0
         var caps = emptySet<String>()
         var key: String? = null
+        var name: String? = null
+        var maxFileBytes = 0L
         for (tok in reply.split(' ')) {
             when {
                 tok.startsWith("v") -> tok.drop(1).toIntOrNull()?.let { version = it }
                 tok.startsWith("caps=") -> caps = tok.removePrefix("caps=")
                     .split(',').filter { it.isNotBlank() }.toSet()
                 tok.startsWith("key=") -> key = tok.removePrefix("key=").ifBlank { null }
+                tok.startsWith("name=") -> name = decodeName(tok.removePrefix("name="))
+                tok.startsWith("maxfile=") ->
+                    maxFileBytes = tok.removePrefix("maxfile=").toLongOrNull()?.coerceAtLeast(0) ?: 0
             }
         }
-        return ServerHello(version, caps, key)
+        return ServerHello(version, caps, key, name, maxFileBytes)
     }
     fun move(dx: Int, dy: Int) = "M $dx $dy"
     fun click(button: String) = "C $button"
@@ -98,6 +126,15 @@ object Protocol {
     fun scroll(amount: Int) = "SC $amount"
     fun scrollH(amount: Int) = "SCH $amount"
     fun type(text: String) = "K $text"
+
+    // Virtual controller (see PROTOCOL.md). Needs CAP_KEYS / CAP_GAMEPAD.
+    fun keyDown(key: String) = "KD $key"
+    fun keyUp(key: String) = "KU $key"
+    fun pad(plugged: Boolean) = "PAD ${if (plugged) 1 else 0}"
+    fun padButton(button: String, down: Boolean) = "GB $button ${if (down) 1 else 0}"
+    fun padStick(side: String, x: Int, y: Int) = "GS $side $x $y"
+    fun padTrigger(side: String, value: Int) = "GT $side $value"
+    const val RESET = "RESET"
 
     /** Reads one UTF-8 line (up to '\n') straight from the socket stream. */
     fun readLine(input: InputStream): String? {

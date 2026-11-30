@@ -23,6 +23,8 @@ public final class InputController {
     private Dimension screen;         // set alongside robot
     private boolean robotInit;        // whether we've attempted robot creation
     private boolean warned;
+    private UinputGamepad gamepad;    // exists only while at least one client wants it
+    private int gamepadUsers;
 
     public InputController() {
         // Do NOT create Robot here. Building it loads the AWT native stack
@@ -115,9 +117,8 @@ public final class InputController {
         if (!guard()) {
             return;
         }
-        int mask = mask(button);
-        robot.mousePress(mask);
-        robot.mouseRelease(mask);
+        robotButton(button, true);
+        robotButton(button, false);
     }
 
     public synchronized void doubleClick(String button) {
@@ -129,7 +130,7 @@ public final class InputController {
         if (uinput != null) {
             uinput.button(UinputMouse.buttonCode(button), true);
         } else if (guard()) {
-            robot.mousePress(mask(button));
+            robotButton(button, true);
         }
     }
 
@@ -137,7 +138,7 @@ public final class InputController {
         if (uinput != null) {
             uinput.button(UinputMouse.buttonCode(button), false);
         } else if (guard()) {
-            robot.mouseRelease(mask(button));
+            robotButton(button, false);
         }
     }
 
@@ -200,10 +201,117 @@ public final class InputController {
         }
     }
 
-    /** Releases the virtual uinput device, if any. */
-    public void close() {
+    /**
+     * Holds or releases one keyboard key, named as in {@link KeyCodes}. Unknown
+     * names are ignored.
+     */
+    public synchronized void key(String name, boolean down) {
+        KeyCodes.Key key = KeyCodes.get(name);
+        if (key == null) {
+            return;
+        }
+        if (uinput != null) {
+            uinput.button(key.evdev(), down);
+            return;
+        }
+        if (key.awt() < 0 || !guard()) {
+            return;
+        }
+        try {
+            if (down) {
+                robot.keyPress(key.awt());
+            } else {
+                robot.keyRelease(key.awt());
+            }
+        } catch (IllegalArgumentException ignored) {
+            // key not available on this platform/layout
+        }
+    }
+
+    // --- Virtual gamepad (uinput only) ---------------------------------------
+
+    /** True if a virtual gamepad can be created (Linux with uinput). */
+    public boolean supportsGamepad() {
+        return uinput != null;
+    }
+
+    /**
+     * Plugs the virtual gamepad in for one user (creating it for the first). Every
+     * successful call must be paired with one {@link #releaseGamepad}.
+     *
+     * @return false if no gamepad could be created.
+     */
+    public synchronized boolean acquireGamepad() {
+        if (!supportsGamepad()) {
+            return false;
+        }
+        if (gamepad == null) {
+            try {
+                gamepad = new UinputGamepad();
+                System.out.println("[uinput] virtual gamepad connected.");
+            } catch (Throwable t) {
+                System.err.println("[uinput] gamepad init failed: " + t.getMessage());
+                return false;
+            }
+        }
+        gamepadUsers++;
+        return true;
+    }
+
+    /** Drops one user; the gamepad is unplugged when none are left. */
+    public synchronized void releaseGamepad() {
+        if (gamepadUsers > 0 && --gamepadUsers == 0 && gamepad != null) {
+            gamepad.close();
+            gamepad = null;
+            System.out.println("[uinput] virtual gamepad disconnected.");
+        }
+    }
+
+    /** @param name a {@link UinputGamepad.Button} wire name; unknown names are ignored. */
+    public synchronized void gamepadButton(String name, boolean down) {
+        UinputGamepad.Button button = UinputGamepad.Button.fromWire(name);
+        if (gamepad != null && button != null) {
+            gamepad.button(button, down);
+        }
+    }
+
+    /** x/y in -32767..32767, positive y = down. */
+    public synchronized void gamepadStick(boolean right, int x, int y) {
+        if (gamepad != null) {
+            int max = UinputGamepad.STICK_MAX;
+            gamepad.stick(right, clamp(x, -max, max), clamp(y, -max, max));
+        }
+    }
+
+    /** value in 0..255. */
+    public synchronized void gamepadTrigger(boolean right, int value) {
+        if (gamepad != null) {
+            gamepad.trigger(right, clamp(value, 0, UinputGamepad.TRIGGER_MAX));
+        }
+    }
+
+    /** Releases the virtual uinput devices, if any. */
+    public synchronized void close() {
+        if (gamepad != null) {
+            gamepad.close();
+            gamepad = null;
+            gamepadUsers = 0;
+        }
         if (uinput != null) {
             uinput.close();
+        }
+    }
+
+    private void robotButton(String button, boolean down) {
+        try {
+            int mask = mask(button);
+            if (down) {
+                robot.mousePress(mask);
+            } else {
+                robot.mouseRelease(mask);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // this mouse has no such extra button
         }
     }
 
@@ -211,6 +319,8 @@ public final class InputController {
         return switch (button == null ? "L" : button.toUpperCase()) {
             case "R" -> InputEvent.BUTTON3_DOWN_MASK;
             case "M" -> InputEvent.BUTTON2_DOWN_MASK;
+            case "X1" -> InputEvent.getMaskForButton(4);
+            case "X2" -> InputEvent.getMaskForButton(5);
             default -> InputEvent.BUTTON1_DOWN_MASK;
         };
     }

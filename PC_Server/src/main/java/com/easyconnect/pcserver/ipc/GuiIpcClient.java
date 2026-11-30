@@ -3,6 +3,7 @@ package com.easyconnect.pcserver.ipc;
 import com.easyconnect.pcserver.pairing.Pairing;
 import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.server.ServerListener;
+import com.easyconnect.pcserver.transfer.ReceiveLimit;
 import com.easyconnect.pcserver.ui.MainWindow;
 
 import java.io.BufferedReader;
@@ -83,7 +84,8 @@ public final class GuiIpcClient {
         Path filesDir = Path.of(p[2]);
         Pairing pairing = Pairing.of(token, port);
         window = new MainWindow(pairing, filesDir, this::sendQuit, this::sendFileToPhone,
-                new TrustedDevices(TrustedDevices.defaultFile()), this::sendTrustChanged);
+                new TrustedDevices(TrustedDevices.defaultFile()), this::sendTrustChanged,
+                new ReceiveLimit(ReceiveLimit.defaultFile()));
         window.show();
     }
 

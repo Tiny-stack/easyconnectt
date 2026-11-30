@@ -7,6 +7,12 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.os.Bundle
 import android.widget.Toast
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -61,6 +67,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import us.easyconnect.pcremote.controller.LayoutRepository
+import us.easyconnect.pcremote.controller.model.ControllerLayout
+import us.easyconnect.pcremote.controller.ui.ControllerScreen
+import us.easyconnect.pcremote.controller.ui.LayoutListScreen
 import us.easyconnect.pcremote.net.ConnState
 import us.easyconnect.pcremote.net.PairInfo
 import us.easyconnect.pcremote.net.Protocol
@@ -75,6 +85,7 @@ class MainActivity : ComponentActivity() {
     private val client: RemoteClient by lazy { (application as PcRemoteApp).client }
     private val settings: SettingsRepository by lazy { (application as PcRemoteApp).settings }
     private val trustedPc: TrustedPcRepository by lazy { (application as PcRemoteApp).trustedPc }
+    private val layouts: LayoutRepository by lazy { (application as PcRemoteApp).layouts }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,7 +102,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             PcRemoteTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    RootScreen(client, settings, trustedPc)
+                    RootScreen(client, settings, trustedPc, layouts)
                 }
             }
         }
@@ -118,7 +129,8 @@ private const val SCROLL_STEP = 32f
 private fun RootScreen(
     client: RemoteClient,
     settingsRepo: SettingsRepository,
-    trustedRepo: TrustedPcRepository
+    trustedRepo: TrustedPcRepository,
+    layouts: LayoutRepository
 ) {
     val saved by trustedRepo.pc.collectAsStateWithLifecycle()
     val state by client.state.collectAsStateWithLifecycle()
@@ -127,6 +139,10 @@ private fun RootScreen(
     // Settings are reachable both before and after pairing, so this lives above
     // the pair/touchpad split.
     var showSettings by remember { mutableStateOf(false) }
+    // Virtual controller: the layout list, and the layout open on top of it.
+    // Also usable unconnected, to build layouts.
+    var showLayouts by remember { mutableStateOf(false) }
+    var openLayout by remember { mutableStateOf<OpenLayout?>(null) }
 
     // Run the keep-alive foreground service exactly while connected.
     val connected = state is ConnState.Connected
@@ -144,6 +160,25 @@ private fun RootScreen(
         }
     }
 
+    // Keep the PC told of our receive limit: on each connect and when it changes.
+    val prefs by settingsRepo.settings.collectAsStateWithLifecycle()
+    LaunchedEffect(connected, prefs.maxReceiveMb) {
+        if (connected) client.announceReceiveLimit()
+    }
+
+    // The saved PC picks up its computer name (or a renamed one) when it connects.
+    LaunchedEffect(state) {
+        val info = (state as? ConnState.Connected)?.info ?: return@LaunchedEffect
+        val pc = saved ?: return@LaunchedEffect
+        if (info.token == pc.token && info.name != pc.name) trustedRepo.save(pc.copy(name = info.name))
+    }
+
+    LaunchedEffect(Unit) {
+        client.rejected.collect { name ->
+            Toast.makeText(context, "Refused “$name”: over your size limit", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Toast when the PC pushes a file to us (it's saved to Downloads).
     LaunchedEffect(Unit) {
         client.received.collect { name ->
@@ -156,11 +191,34 @@ private fun RootScreen(
         return
     }
 
+    openLayout?.let { open ->
+        ControllerScreen(
+            client = client,
+            settings = settingsRepo,
+            repo = layouts,
+            initial = open.layout,
+            startEditing = open.editing,
+            onExit = { openLayout = null }
+        )
+        return
+    }
+
+    if (showLayouts) {
+        LayoutListScreen(
+            repo = layouts,
+            onOpen = { layout, edit -> openLayout = OpenLayout(layout, edit) },
+            onBack = { showLayouts = false }
+        )
+        return
+    }
+
     when (val s = state) {
         is ConnState.Connected -> TouchpadScreen(
             client = client,
+            pc = s.info,
             settingsRepo = settingsRepo,
-            onOpenSettings = { showSettings = true }
+            onOpenSettings = { showSettings = true },
+            onOpenController = { showLayouts = true }
         )
         else -> PairScreen(
             state = s,
@@ -171,7 +229,9 @@ private fun RootScreen(
                     client.connect(info, trust = true)
                     val key = client.server.key
                     if (client.state.value is ConnState.Connected && key != null) {
-                        trustedRepo.save(PairInfo(info.host, info.port, key))
+                        trustedRepo.save(
+                            PairInfo(info.host, info.port, key, client.server.name.orEmpty())
+                        )
                     }
                 }
             },
@@ -182,10 +242,14 @@ private fun RootScreen(
                 }
             },
             onForget = { trustedRepo.forget() },
-            onOpenSettings = { showSettings = true }
+            onOpenSettings = { showSettings = true },
+            onOpenController = { showLayouts = true }
         )
     }
 }
+
+/** A controller layout shown full screen. */
+private data class OpenLayout(val layout: ControllerLayout, val editing: Boolean)
 
 /** Touchpad preferences. Reachable before pairing and while connected. */
 @Composable
@@ -196,6 +260,7 @@ private fun SettingsScreen(repo: SettingsRepository, onBack: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp)
     ) {
         Row(
@@ -249,8 +314,42 @@ private fun SettingsScreen(repo: SettingsRepository, onBack: () -> Unit) {
             onChange = { repo.setTwoFingerRightClick(it) }
         )
 
+        ReceiveLimitSetting(s.maxReceiveMb, onChange = { repo.setMaxReceiveMb(it) })
+
         Spacer(Modifier.height(20.dp))
         TextButton(onClick = { repo.reset() }) { Text("Reset to defaults") }
+    }
+}
+
+/** Number field for the largest file to accept from the PC; empty or 0 = no limit. */
+@Composable
+private fun ReceiveLimitSetting(megabytes: Int, onChange: (Int) -> Unit) {
+    fun asText(mb: Int) = if (mb > 0) mb.toString() else ""
+    var text by remember { mutableStateOf(asText(megabytes)) }
+    // Follow outside changes (Reset to defaults, clamping) without fighting typing.
+    LaunchedEffect(megabytes) {
+        if ((text.toIntOrNull() ?: 0) != megabytes) text = asText(megabytes)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+        Text("Max file size to receive", fontSize = 16.sp)
+        Text(
+            if (megabytes > 0) "Files from the PC over $megabytes MB are refused"
+            else "No limit — every file from the PC is accepted",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = { typed ->
+                text = typed.filter { it in '0'..'9' }.take(7)
+                onChange(text.toIntOrNull() ?: 0)
+            },
+            label = { Text("Limit in MB (empty = no limit)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+        )
     }
 }
 
@@ -283,7 +382,8 @@ private fun PairScreen(
     onPaired: (PairInfo) -> Unit,
     onReconnect: (PairInfo) -> Unit,
     onForget: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenController: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -349,9 +449,16 @@ private fun PairScreen(
         if (saved != null && state !is ConnState.Connecting) {
             Button(
                 onClick = { onReconnect(saved) },
-                modifier = Modifier.fillMaxWidth().height(52.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
             ) {
-                Text("Reconnect to ${saved.host}", fontSize = 16.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "Reconnect to ${saved.name.ifBlank { saved.host }}",
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    if (saved.name.isNotBlank()) Text(saved.host, fontSize = 12.sp)
+                }
             }
             TextButton(onClick = onForget) { Text("Forget this PC") }
             Spacer(Modifier.height(8.dp))
@@ -375,6 +482,7 @@ private fun PairScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+        TextButton(onClick = onOpenController) { Text("🎮  Controller layouts") }
         TextButton(onClick = onOpenSettings) { Text("⚙  Settings") }
     }
 }
@@ -382,8 +490,10 @@ private fun PairScreen(
 @Composable
 private fun TouchpadScreen(
     client: RemoteClient,
+    pc: PairInfo,
     settingsRepo: SettingsRepository,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenController: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -409,7 +519,7 @@ private fun TouchpadScreen(
                 else -> {
                     upload = Upload(name, 0f, 0L, size)
                     // Streamed: only the file's size limits us, not the app's heap.
-                    val ok = client.sendFile(
+                    val error = client.sendFile(
                         name = name,
                         size = size,
                         open = { context.contentResolver.openInputStream(uri) },
@@ -420,7 +530,7 @@ private fun TouchpadScreen(
                         }
                     )
                     upload = null
-                    toast(context, if (ok) "Sent: $name" else "Send failed")
+                    toast(context, error ?: "Sent: $name")
                 }
             }
         }
@@ -437,11 +547,28 @@ private fun TouchpadScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Connected", color = MaterialTheme.colorScheme.primary, fontSize = 18.sp)
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("Connected", color = MaterialTheme.colorScheme.primary, fontSize = 18.sp)
+                Text(
+                    if (pc.name.isBlank()) pc.host else "${pc.name}  ·  ${pc.host}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onOpenSettings) { Text("⚙") }
                 OutlinedButton(onClick = { client.disconnect() }) { Text("Disconnect") }
             }
+        }
+
+        OutlinedButton(
+            onClick = onOpenController,
+            enabled = upload == null, // leaving this screen would cancel the upload
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("🎮  Game controller & custom layouts")
         }
 
         Spacer(Modifier.height(10.dp))

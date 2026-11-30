@@ -51,7 +51,11 @@ sealed interface ConnState {
  * Uploads ([sendFile]) deliberately run on their own short-lived data socket, so
  * a large transfer never blocks mouse/keyboard on this connection.
  */
-class RemoteClient(private val context: Context) {
+class RemoteClient(
+    private val context: Context,
+    /** The user's "largest file to receive" setting in bytes; 0 = no limit. */
+    private val receiveLimitBytes: () -> Long = { 0L }
+) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -90,6 +94,10 @@ class RemoteClient(private val context: Context) {
     private val _received = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val received: SharedFlow<String> = _received.asSharedFlow()
 
+    // Names of pushed files we refused for exceeding our limit (also for a toast).
+    private val _rejected = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val rejected: SharedFlow<String> = _rejected.asSharedFlow()
+
     /** What the currently-connected server advertised in its handshake. */
     @Volatile var server: ServerHello = ServerHello(0, emptySet())
         private set
@@ -122,7 +130,7 @@ class RemoteClient(private val context: Context) {
                     startWriter(o, box)
                     acquireWifiLock() // keep Wi-Fi out of power-save (see field)
                     lastHeardNanos = System.nanoTime() // the OK we just read counts
-                    _state.value = ConnState.Connected(info)
+                    _state.value = ConnState.Connected(info.copy(name = server.name ?: info.name))
                     startReader(s, s.getInputStream()) // handle server-initiated PUSH
                     startHeartbeat(box)                // prove the link stays alive
                 } else {
@@ -202,6 +210,13 @@ class RemoteClient(private val context: Context) {
     fun scrollH(amount: Int) = send(Protocol.scrollH(amount))
     fun type(text: String) = send(Protocol.type(text))
 
+    /** Tells the PC our receive limit so it can refuse a too-large file up front. */
+    fun announceReceiveLimit() {
+        if (_state.value is ConnState.Connected && Protocol.CAP_MAXFILE in server.caps) {
+            send(Protocol.maxFile(receiveLimitBytes()))
+        }
+    }
+
     /**
      * Uploads a file to the PC over a **separate, short-lived data connection**.
      *
@@ -220,16 +235,16 @@ class RemoteClient(private val context: Context) {
      * @param open supplies the source stream (called once, closed here).
      * @param onProgress bytes-sent callback, throttled to whole-percent changes
      *   (~100 calls max) so a multi-GB file can't spam the UI with recompositions.
-     * @return true if the server acknowledged with FILEOK.
+     * @return null once the server acknowledged with FILEOK, else why it failed.
      */
     suspend fun sendFile(
         name: String,
         size: Long,
         open: () -> InputStream?,
         onProgress: (sent: Long, total: Long) -> Unit = { _, _ -> }
-    ): Boolean =
+    ): String? =
         withContext(Dispatchers.IO) {
-            val info = pairInfo ?: return@withContext false
+            val info = pairInfo ?: return@withContext SEND_FAILED
             var data: Socket? = null
             try {
                 val s = Socket()
@@ -241,7 +256,13 @@ class RemoteClient(private val context: Context) {
                 o.write((Protocol.helloData(info.token) + "\n").toByteArray(StandardCharsets.UTF_8))
                 o.flush()
                 val ok = Protocol.readLine(s.getInputStream())
-                if (ok == null || !ok.startsWith("OK")) return@withContext false
+                if (ok == null || !ok.startsWith("OK")) return@withContext SEND_FAILED
+                // Read from this connection's reply, so a limit changed on the PC
+                // mid-session applies to the very next upload.
+                val limit = Protocol.parseServerHello(ok).maxFileBytes
+                if (limit > 0 && size > limit) {
+                    return@withContext "Not sent: the PC accepts files up to ${limit / BYTES_PER_MB} MB"
+                }
 
                 val safeName = java.net.URLEncoder.encode(name, "UTF-8")
                 o.write("FILE $size $safeName\n".toByteArray(StandardCharsets.UTF_8))
@@ -272,11 +293,15 @@ class RemoteClient(private val context: Context) {
                 o.flush()
                 // Our own socket, so we read the reply directly — no routing needed.
                 val reply = Protocol.readLine(s.getInputStream())
-                reply?.startsWith("FILEOK") == true
+                when {
+                    reply?.startsWith("FILEOK") == true -> null
+                    reply?.contains("too-large") == true -> "The PC refused it: over its size limit"
+                    else -> SEND_FAILED
+                }
             } catch (e: Exception) {
                 // A failed upload must NOT kill the control connection — it's a
                 // separate socket, so the mouse keeps working.
-                false
+                SEND_FAILED
             } finally {
                 try {
                     data?.close()
@@ -372,6 +397,15 @@ class RemoteClient(private val context: Context) {
         } catch (e: Exception) {
             parts[2]
         }
+        val limit = receiveLimitBytes()
+        if (limit > 0 && size > limit) {
+            // The PC normally checks first; an older one just sends. The bytes are
+            // already on the way, so read them off to keep the stream framed.
+            drain(input, size)
+            _rejected.tryEmit(name)
+            send(Protocol.pushErr("too-large"))
+            return
+        }
         try {
             // saveToDownloads ALWAYS consumes exactly `size` bytes, even on failure,
             // so the stream stays framed for the next command.
@@ -462,6 +496,18 @@ class RemoteClient(private val context: Context) {
         return name
     }
 
+    /** Reads and discards exactly [size] bytes of a refused file. */
+    private fun drain(input: InputStream, size: Long) {
+        val buf = ByteArray(64 * 1024)
+        var remaining = size
+        while (remaining > 0) {
+            val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+            if (n < 0) throw IOException("stream ended early")
+            remaining -= n
+            lastHeardNanos = System.nanoTime() // see saveToDownloads
+        }
+    }
+
     /** Removes a half-written Downloads entry after a failed save. */
     private fun cleanup(uri: Uri?, legacyFile: File?) {
         try {
@@ -506,6 +552,9 @@ class RemoteClient(private val context: Context) {
          * disconnect a perfectly good session.
          */
         const val SILENCE_LIMIT_MS = 15_000L
+
+        const val BYTES_PER_MB = 1024L * 1024
+        const val SEND_FAILED = "Send failed"
     }
 
     /**

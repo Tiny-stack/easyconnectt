@@ -362,7 +362,25 @@ crosses **two** sockets: the UNIX IPC socket (GUI → daemon) then the TCP socke
 
 ---
 
-## 8. Where to look when…
+## 8. Virtual controller
+
+```
+touches ─► ControllerEngine ─► ActionOutput ─► RemoteClient ═TCP═► ControlServer
+           (which control,     (ref-counts       KD/KU/GB/GS…        InputSession (what's held)
+            what it means)      shared holds)                          └► InputController
+                                                                           ├► UinputMouse  (keys, mouse)
+                                                                           └► UinputGamepad
+```
+
+Phone code is under `controller/`: `model/` (layout data, JSON, geometry — see
+[docs/CONTROLLER_LAYOUTS.md](docs/CONTROLLER_LAYOUTS.md)) and `ui/` (list, play
+screen, editor). `ControllerEngine` and `ActionOutput` have no Android types, so
+they're covered by JVM unit tests (`./gradlew testDebugUnitTest`). On the PC,
+`InputSession` exists so a vanished phone can never leave a key held down.
+
+---
+
+## 9. Where to look when…
 
 | You want to change…                    | Start in |
 |----------------------------------------|----------|

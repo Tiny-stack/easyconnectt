@@ -20,11 +20,14 @@ data class Settings(
      * until we know a second touch isn't coming.
      */
     val tapAndDrag: Boolean = true,
+    /** Largest file to accept from the PC, in MB; 0 = no limit. */
+    val maxReceiveMb: Int = 0,
 ) {
     companion object {
         const val DEFAULT_SENSITIVITY = 1.6f
         const val MIN_SENSITIVITY = 0.4f
         const val MAX_SENSITIVITY = 4.0f
+        const val MAX_RECEIVE_MB = 1_000_000
     }
 }
 
@@ -51,6 +54,7 @@ class SettingsRepository(context: Context) {
         twoFingerRightClick = prefs.getBoolean(KEY_TWO_FINGER_RIGHT_CLICK, false),
         holdRightClick = prefs.getBoolean(KEY_HOLD_RIGHT_CLICK, true),
         tapAndDrag = prefs.getBoolean(KEY_TAP_AND_DRAG, true),
+        maxReceiveMb = prefs.getInt(KEY_MAX_RECEIVE_MB, 0).coerceIn(0, Settings.MAX_RECEIVE_MB),
     )
 
     fun setSensitivity(value: Float) {
@@ -96,6 +100,12 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(tapAndDrag = value)
     }
 
+    fun setMaxReceiveMb(value: Int) {
+        val clean = value.coerceIn(0, Settings.MAX_RECEIVE_MB)
+        prefs.edit().putInt(KEY_MAX_RECEIVE_MB, clean).apply()
+        _settings.value = _settings.value.copy(maxReceiveMb = clean)
+    }
+
     /** Restores every setting to its default. */
     fun reset() {
         prefs.edit().clear().apply()
@@ -108,5 +118,6 @@ class SettingsRepository(context: Context) {
         const val KEY_TWO_FINGER_RIGHT_CLICK = "two_finger_right_click"
         const val KEY_HOLD_RIGHT_CLICK = "hold_right_click"
         const val KEY_TAP_AND_DRAG = "tap_and_drag"
+        const val KEY_MAX_RECEIVE_MB = "max_receive_mb"
     }
 }

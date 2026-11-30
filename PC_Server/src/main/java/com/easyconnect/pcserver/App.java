@@ -12,6 +12,7 @@ import com.easyconnect.pcserver.server.CompositeListener;
 import com.easyconnect.pcserver.server.ControlServer;
 import com.easyconnect.pcserver.server.ForwardingListener;
 import com.easyconnect.pcserver.transfer.FileReceiver;
+import com.easyconnect.pcserver.transfer.ReceiveLimit;
 
 import java.io.IOException;
 import java.net.StandardProtocolFamily;
@@ -86,7 +87,8 @@ public final class App {
 
         String token = Pairing.randomToken();
         ForwardingListener listener = new ForwardingListener();
-        ControlServer server = new ControlServer(token, input, files, listener, trusted);
+        ControlServer server = new ControlServer(token, input, files, listener, trusted,
+                new ReceiveLimit(ReceiveLimit.defaultFile()));
 
         int boundPort = server.start(port);
         Pairing pairing = Pairing.of(token, boundPort);

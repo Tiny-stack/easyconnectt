@@ -1,0 +1,358 @@
+{
+  "format": "pcremote-layout",
+  "version": 1,
+  "id": "builtin-fps-keyboard-mouse",
+  "name": "Keyboard + Mouse (FPS)",
+  "orientation": "landscape",
+  "controls": [
+    {
+      "id": "look",
+      "type": "touchpad",
+      "label": "LOOK",
+      "anchor": "right",
+      "x": 0.55,
+      "y": 0.55,
+      "width": 1.0,
+      "height": 0.68,
+      "shape": "rounded",
+      "color": "#3A4260",
+      "opacity": 0.85,
+      "mode": "mouse",
+      "sensitivity": 1.8,
+      "tap": {
+        "type": "none"
+      }
+    },
+    {
+      "id": "move",
+      "type": "joystick",
+      "label": "WASD",
+      "anchor": "left",
+      "x": 0.3,
+      "y": 0.7,
+      "width": 0.42,
+      "height": 0.42,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "mode": "directions",
+      "deadzone": 0.2,
+      "up": {
+        "type": "key",
+        "keys": [
+          "W"
+        ]
+      },
+      "down": {
+        "type": "key",
+        "keys": [
+          "S"
+        ]
+      },
+      "left": {
+        "type": "key",
+        "keys": [
+          "A"
+        ]
+      },
+      "right": {
+        "type": "key",
+        "keys": [
+          "D"
+        ]
+      }
+    },
+    {
+      "id": "weapon-1",
+      "type": "button",
+      "label": "1",
+      "anchor": "left",
+      "x": 0.09,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "1"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "weapon-2",
+      "type": "button",
+      "label": "2",
+      "anchor": "left",
+      "x": 0.23,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "2"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "weapon-3",
+      "type": "button",
+      "label": "3",
+      "anchor": "left",
+      "x": 0.37,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "3"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "weapon-4",
+      "type": "button",
+      "label": "4",
+      "anchor": "left",
+      "x": 0.51,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "4"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "esc",
+      "type": "button",
+      "label": "Esc",
+      "anchor": "right",
+      "x": 0.09,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "ESC"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "tab",
+      "type": "button",
+      "label": "Tab",
+      "anchor": "right",
+      "x": 0.23,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "TAB"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "wheel-down",
+      "type": "button",
+      "label": "Wheel↓",
+      "anchor": "right",
+      "x": 0.4,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "mouse_scroll",
+        "direction": "down"
+      },
+      "toggle": false
+    },
+    {
+      "id": "wheel-up",
+      "type": "button",
+      "label": "Wheel↑",
+      "anchor": "right",
+      "x": 0.54,
+      "y": 0.1,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "mouse_scroll",
+        "direction": "up"
+      },
+      "toggle": false
+    },
+    {
+      "id": "use",
+      "type": "button",
+      "label": "E",
+      "anchor": "left",
+      "x": 0.12,
+      "y": 0.34,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "E"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "reload",
+      "type": "button",
+      "label": "R",
+      "anchor": "left",
+      "x": 0.28,
+      "y": 0.34,
+      "width": 0.12,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "R"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "sprint",
+      "type": "button",
+      "label": "Sprint",
+      "anchor": "left",
+      "x": 0.62,
+      "y": 0.86,
+      "width": 0.13,
+      "height": 0.13,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "LSHIFT"
+        ]
+      },
+      "toggle": true
+    },
+    {
+      "id": "fire",
+      "type": "button",
+      "label": "Fire",
+      "anchor": "right",
+      "x": 0.18,
+      "y": 0.62,
+      "width": 0.22,
+      "height": 0.22,
+      "shape": "circle",
+      "color": "#FF6B6B",
+      "opacity": 0.85,
+      "action": {
+        "type": "mouse_button",
+        "button": "L"
+      },
+      "toggle": false
+    },
+    {
+      "id": "aim",
+      "type": "button",
+      "label": "Aim",
+      "anchor": "right",
+      "x": 0.2,
+      "y": 0.37,
+      "width": 0.15,
+      "height": 0.15,
+      "shape": "circle",
+      "color": "#FFC542",
+      "opacity": 0.85,
+      "action": {
+        "type": "mouse_button",
+        "button": "R"
+      },
+      "toggle": false
+    },
+    {
+      "id": "jump",
+      "type": "button",
+      "label": "Jump",
+      "anchor": "right",
+      "x": 0.2,
+      "y": 0.86,
+      "width": 0.17,
+      "height": 0.17,
+      "shape": "circle",
+      "color": "#6C8CFF",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "SPACE"
+        ]
+      },
+      "toggle": false
+    },
+    {
+      "id": "crouch",
+      "type": "button",
+      "label": "Crouch",
+      "anchor": "right",
+      "x": 0.44,
+      "y": 0.86,
+      "width": 0.15,
+      "height": 0.15,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "key",
+        "keys": [
+          "LCTRL"
+        ]
+      },
+      "toggle": true
+    }
+  ]
+}

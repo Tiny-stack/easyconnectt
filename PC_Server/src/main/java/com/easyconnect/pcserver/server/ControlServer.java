@@ -1,14 +1,17 @@
 package com.easyconnect.pcserver.server;
 
 import com.easyconnect.pcserver.input.InputController;
+import com.easyconnect.pcserver.input.InputSession;
 import com.easyconnect.pcserver.net.Protocol;
 import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.transfer.FileReceiver;
+import com.easyconnect.pcserver.transfer.ReceiveLimit;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.BindException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -17,6 +20,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -30,9 +35,20 @@ public final class ControlServer {
     private final FileReceiver files;
     private final ServerListener listener;
     private final TrustedDevices trusted;
+    private final ReceiveLimit receiveLimit;
+    private final String computerName = computerName();
 
     private static final boolean DEBUG = Boolean.getBoolean("pcremote.debug");
     private long moveLogCount;
+
+    /**
+     * A client holding something down that has said nothing for this long is
+     * presumed gone, and its inputs are released. The phone pings every 5 s, so
+     * this spans two missed heartbeats.
+     */
+    private static final long STALE_HOLD_NANOS = 12_000_000_000L;
+
+    private final Set<ClientLink> links = ConcurrentHashMap.newKeySet();
 
     // The currently-connected phone we can push files to (PC -> phone). Assumes a
     // single controlling phone; a newer connection replaces the older one.
@@ -46,8 +62,10 @@ public final class ControlServer {
     private volatile int port = -1;
 
     public ControlServer(String token, InputController input, FileReceiver files,
-                         ServerListener listener, TrustedDevices trusted) {
+                         ServerListener listener, TrustedDevices trusted,
+                         ReceiveLimit receiveLimit) {
         this.token = token;
+        this.receiveLimit = receiveLimit;
         this.trusted = trusted;
         this.input = input;
         this.files = files;
@@ -79,6 +97,10 @@ public final class ControlServer {
         Thread accept = new Thread(this::acceptLoop, "control-accept");
         accept.setDaemon(true);
         accept.start();
+
+        Thread watchdog = new Thread(this::watchHeldInputs, "input-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
         return port;
     }
 
@@ -88,6 +110,7 @@ public final class ControlServer {
 
     public void stop() {
         running.set(false);
+        links.forEach(l -> l.session.close()); // never exit with keys held down
         ServerSocket ss = serverSocket;
         if (ss != null) {
             try {
@@ -113,6 +136,27 @@ public final class ControlServer {
         }
     }
 
+    /**
+     * A socket whose peer vanished can sit "open" indefinitely, so disconnect
+     * cleanup alone can't be relied on to un-stick a held key.
+     */
+    private void watchHeldInputs() {
+        while (running.get()) {
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                return;
+            }
+            long now = System.nanoTime();
+            for (ClientLink link : links) {
+                if (now - link.lastHeardNanos > STALE_HOLD_NANOS && link.session.isHolding()) {
+                    System.out.println("[input] client went silent — releasing held inputs.");
+                    link.session.releaseAll();
+                }
+            }
+        }
+    }
+
     private void handle(Socket socket) {
         String remote = socket.getRemoteSocketAddress().toString();
         ClientLink link = null;
@@ -132,7 +176,8 @@ public final class ControlServer {
             // upload. It must not become the push target, and it must not look
             // like the phone connecting/disconnecting to the UI.
             dataChannel = isDataChannel(hello);
-            link = new ClientLink(out);
+            link = new ClientLink(out, new InputSession(input));
+            links.add(link);
             // First-time pairing (session token from the QR) + the phone asked to be
             // remembered -> mint a device key. A trusted-key login can't mint more.
             String deviceKey = null;
@@ -147,7 +192,10 @@ public final class ControlServer {
                 this.activeDeviceId = deviceKey != null ? TrustedDevices.idOf(deviceKey)
                         : (!presentsSessionToken(hello) ? TrustedDevices.idOf(parts[1]) : null);
             }
+            long maxFile = receiveLimit.bytes();
             link.send(Protocol.okLine(capabilities())
+                    + " " + Protocol.NAME_FIELD + URLEncoder.encode(computerName, StandardCharsets.UTF_8)
+                    + (maxFile > 0 ? " " + Protocol.MAXFILE_FIELD + maxFile : "")
                     + (deviceKey != null ? " " + Protocol.KEY_FIELD + deviceKey : ""));
             if (!dataChannel) {
                 listener.onClientConnected(remote);
@@ -155,11 +203,16 @@ public final class ControlServer {
 
             String line;
             while (running.get() && (line = Protocol.readLine(in)) != null) {
+                link.lastHeardNanos = System.nanoTime();
                 dispatch(line, in, link);
             }
         } catch (IOException e) {
             // client dropped
         } finally {
+            if (link != null) {
+                links.remove(link);
+                link.session.close();
+            }
             if (!dataChannel) {
                 if (active == link) {
                     active = null; // only clear if a newer client hasn't replaced us
@@ -232,8 +285,13 @@ public final class ControlServer {
         caps.add(Protocol.CAP_INPUT);
         caps.add(Protocol.CAP_FILE);
         caps.add(Protocol.CAP_PUSH); // this server can send files to the phone
+        caps.add(Protocol.CAP_KEYS);
+        caps.add(Protocol.CAP_MAXFILE);
         if (input.supportsHorizontalScroll()) {
             caps.add(Protocol.CAP_HSCROLL);
+        }
+        if (input.supportsGamepad()) {
+            caps.add(Protocol.CAP_GAMEPAD);
         }
         return caps.toArray(new String[0]);
     }
@@ -264,13 +322,21 @@ public final class ControlServer {
             case "MA" -> input.moveAbsolute(intAt(p, 1), intAt(p, 2));
             case "C"  -> input.click(argAt(p, 1, "L"));
             case "DC" -> input.doubleClick(argAt(p, 1, "L"));
-            case "DN" -> input.press(argAt(p, 1, "L"));
-            case "UP" -> input.release(argAt(p, 1, "L"));
+            case "DN" -> link.session.mouseButton(argAt(p, 1, "L"), true);
+            case "UP" -> link.session.mouseButton(argAt(p, 1, "L"), false);
+            case "KD" -> link.session.key(argAt(p, 1, ""), true);
+            case "KU" -> link.session.key(argAt(p, 1, ""), false);
+            case "PAD" -> link.session.plugGamepad(intAt(p, 1) == 1);
+            case "GB" -> link.session.gamepadButton(argAt(p, 1, ""), intAt(p, 2) == 1);
+            case "GS" -> link.session.gamepadStick("R".equals(argAt(p, 1, "L")), intAt(p, 2), intAt(p, 3));
+            case "GT" -> link.session.gamepadTrigger("R".equals(argAt(p, 1, "L")), intAt(p, 2));
+            case "RESET" -> link.session.releaseAll();
             case "SC" -> input.scroll(intAt(p, 1));
             case "SCH" -> input.scrollHorizontal(intAt(p, 1));
             case "K"  -> input.type(line.length() > 2 ? line.substring(2) : "");
             case "PING" -> link.trySend(Protocol.PONG); // droppable; skipped during a push
             case Protocol.FILE -> receiveFile(p, in, link);
+            case Protocol.MAXFILE -> link.maxReceiveBytes = Math.max(0, longAt(p, 1));
             // Acknowledgements for a PC -> phone push (see pushFile).
             case Protocol.PUSH_OK -> System.out.println("[push] phone saved: " + argAt(p, 1, "?"));
             case Protocol.PUSH_ERR -> listener.onError("phone couldn't save the file: " + argAt(p, 1, "?"));
@@ -290,7 +356,20 @@ public final class ControlServer {
             link.send(Protocol.FILE_ERR + " bad-size");
             return;
         }
+        if (size < 0) {
+            link.send(Protocol.FILE_ERR + " bad-size");
+            return;
+        }
         String name = URLDecoder.decode(p[2], StandardCharsets.UTF_8);
+        long limit = receiveLimit.bytes();
+        if (limit > 0 && size > limit) {
+            // Current apps check the limit before sending. One that didn't is still
+            // writing, so read the payload away and the reply can reach it.
+            in.skipNBytes(size);
+            listener.onError("Refused " + name + ": " + overLimit(size, limit));
+            link.send(Protocol.FILE_ERR + " too-large");
+            return;
+        }
         try {
             Path saved = files.receive(in, name, size);
             listener.onFileReceived(saved);
@@ -312,6 +391,12 @@ public final class ControlServer {
             return false;
         }
         try {
+            long size = Files.size(file);
+            long limit = link.maxReceiveBytes;
+            if (limit > 0 && size > limit) {
+                listener.onError("Not sent, the phone's limit: " + overLimit(size, limit));
+                return false;
+            }
             link.pushFile(file);
             System.out.println("[push] sent " + file.getFileName() + " to phone");
             return true;
@@ -335,9 +420,15 @@ public final class ControlServer {
         private final OutputStream out;
         private final java.util.concurrent.locks.ReentrantLock writeLock =
                 new java.util.concurrent.locks.ReentrantLock();
+        /** What this client is holding down; released when it goes away. */
+        final InputSession session;
+        volatile long lastHeardNanos = System.nanoTime();
+        /** Largest file this phone accepts from us; 0 = no limit. */
+        volatile long maxReceiveBytes;
 
-        ClientLink(OutputStream out) {
+        ClientLink(OutputStream out, InputSession session) {
             this.out = out;
+            this.session = session;
         }
 
         void send(String lineText) throws IOException {
@@ -396,6 +487,40 @@ public final class ControlServer {
         } catch (NumberFormatException e) {
             return 0;
         }
+    }
+
+    private static long longAt(String[] a, int i) {
+        try {
+            return i < a.length ? Long.parseLong(a[i]) : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static String overLimit(long size, long limit) {
+        long mb = 1024L * 1024;
+        // Round the size up so a file just over the limit never reads as equal to it.
+        return Math.ceilDiv(size, mb) + " MB is over " + (limit / mb) + " MB";
+    }
+
+    /** What the phone shows next to this PC's address. */
+    private static String computerName() {
+        String name = System.getenv("COMPUTERNAME"); // Windows
+        try {
+            if (name == null || name.isBlank()) {
+                Path file = Path.of("/etc/hostname");
+                name = Files.isReadable(file) ? Files.readString(file).strip() : null;
+            }
+            if (name == null || name.isBlank()) {
+                name = InetAddress.getLocalHost().getHostName();
+            }
+        } catch (IOException e) {
+            System.err.println("[server] couldn't read the computer name: " + e.getMessage());
+        }
+        if (name == null || name.isBlank()) {
+            return "PC";
+        }
+        return name.length() > 40 ? name.substring(0, 40) : name;
     }
 
     private static String argAt(String[] a, int i, String def) {

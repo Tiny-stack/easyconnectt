@@ -1,0 +1,347 @@
+{
+  "format": "pcremote-layout",
+  "version": 1,
+  "id": "builtin-xbox",
+  "name": "Xbox Gamepad",
+  "orientation": "landscape",
+  "controls": [
+    {
+      "id": "lt",
+      "type": "trigger",
+      "label": "LT",
+      "anchor": "left",
+      "x": 0.16,
+      "y": 0.09,
+      "width": 0.24,
+      "height": 0.13,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_trigger",
+        "side": "L"
+      },
+      "analog": true
+    },
+    {
+      "id": "rt",
+      "type": "trigger",
+      "label": "RT",
+      "anchor": "right",
+      "x": 0.16,
+      "y": 0.09,
+      "width": 0.24,
+      "height": 0.13,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_trigger",
+        "side": "R"
+      },
+      "analog": true
+    },
+    {
+      "id": "lb",
+      "type": "button",
+      "label": "LB",
+      "anchor": "left",
+      "x": 0.16,
+      "y": 0.25,
+      "width": 0.24,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "LB"
+      },
+      "toggle": false
+    },
+    {
+      "id": "rb",
+      "type": "button",
+      "label": "RB",
+      "anchor": "right",
+      "x": 0.16,
+      "y": 0.25,
+      "width": 0.24,
+      "height": 0.12,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "RB"
+      },
+      "toggle": false
+    },
+    {
+      "id": "left-stick",
+      "type": "joystick",
+      "label": "L",
+      "anchor": "left",
+      "x": 0.26,
+      "y": 0.54,
+      "width": 0.34,
+      "height": 0.34,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "mode": "gamepad",
+      "side": "L",
+      "deadzone": 0.1
+    },
+    {
+      "id": "dpad-up",
+      "type": "button",
+      "label": "▲",
+      "anchor": "left",
+      "x": 0.55,
+      "y": 0.68,
+      "width": 0.105,
+      "height": 0.105,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "DPAD_UP"
+      },
+      "toggle": false
+    },
+    {
+      "id": "dpad-down",
+      "type": "button",
+      "label": "▼",
+      "anchor": "left",
+      "x": 0.55,
+      "y": 0.9,
+      "width": 0.105,
+      "height": 0.105,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "DPAD_DOWN"
+      },
+      "toggle": false
+    },
+    {
+      "id": "dpad-left",
+      "type": "button",
+      "label": "◀",
+      "anchor": "left",
+      "x": 0.44,
+      "y": 0.79,
+      "width": 0.105,
+      "height": 0.105,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "DPAD_LEFT"
+      },
+      "toggle": false
+    },
+    {
+      "id": "dpad-right",
+      "type": "button",
+      "label": "▶",
+      "anchor": "left",
+      "x": 0.66,
+      "y": 0.79,
+      "width": 0.105,
+      "height": 0.105,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "DPAD_RIGHT"
+      },
+      "toggle": false
+    },
+    {
+      "id": "y",
+      "type": "button",
+      "label": "Y",
+      "anchor": "right",
+      "x": 0.24,
+      "y": 0.405,
+      "width": 0.125,
+      "height": 0.125,
+      "shape": "circle",
+      "color": "#FFC542",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "Y"
+      },
+      "toggle": false
+    },
+    {
+      "id": "a",
+      "type": "button",
+      "label": "A",
+      "anchor": "right",
+      "x": 0.24,
+      "y": 0.665,
+      "width": 0.125,
+      "height": 0.125,
+      "shape": "circle",
+      "color": "#3DDC97",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "A"
+      },
+      "toggle": false
+    },
+    {
+      "id": "x",
+      "type": "button",
+      "label": "X",
+      "anchor": "right",
+      "x": 0.37,
+      "y": 0.535,
+      "width": 0.125,
+      "height": 0.125,
+      "shape": "circle",
+      "color": "#6C8CFF",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "X"
+      },
+      "toggle": false
+    },
+    {
+      "id": "b",
+      "type": "button",
+      "label": "B",
+      "anchor": "right",
+      "x": 0.11,
+      "y": 0.535,
+      "width": 0.125,
+      "height": 0.125,
+      "shape": "circle",
+      "color": "#FF6B6B",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "B"
+      },
+      "toggle": false
+    },
+    {
+      "id": "right-stick",
+      "type": "joystick",
+      "label": "R",
+      "anchor": "right",
+      "x": 0.55,
+      "y": 0.78,
+      "width": 0.34,
+      "height": 0.34,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "mode": "gamepad",
+      "side": "R",
+      "deadzone": 0.1
+    },
+    {
+      "id": "back",
+      "type": "button",
+      "label": "BACK",
+      "anchor": "center",
+      "x": -0.16,
+      "y": 0.38,
+      "width": 0.14,
+      "height": 0.09,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "BACK"
+      },
+      "toggle": false
+    },
+    {
+      "id": "start",
+      "type": "button",
+      "label": "START",
+      "anchor": "center",
+      "x": 0.16,
+      "y": 0.38,
+      "width": 0.14,
+      "height": 0.09,
+      "shape": "rounded",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "START"
+      },
+      "toggle": false
+    },
+    {
+      "id": "guide",
+      "type": "button",
+      "label": "◎",
+      "anchor": "center",
+      "x": 0,
+      "y": 0.56,
+      "width": 0.11,
+      "height": 0.11,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "GUIDE"
+      },
+      "toggle": false
+    },
+    {
+      "id": "l3",
+      "type": "button",
+      "label": "L3",
+      "anchor": "left",
+      "x": 0.4,
+      "y": 0.25,
+      "width": 0.11,
+      "height": 0.11,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "L3"
+      },
+      "toggle": false
+    },
+    {
+      "id": "r3",
+      "type": "button",
+      "label": "R3",
+      "anchor": "right",
+      "x": 0.4,
+      "y": 0.25,
+      "width": 0.11,
+      "height": 0.11,
+      "shape": "circle",
+      "color": "#9AA0AE",
+      "opacity": 0.85,
+      "action": {
+        "type": "gamepad_button",
+        "button": "R3"
+      },
+      "toggle": false
+    }
+  ]
+}

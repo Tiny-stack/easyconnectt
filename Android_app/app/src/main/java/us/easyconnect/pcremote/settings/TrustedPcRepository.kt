@@ -36,7 +36,7 @@ class TrustedPcRepository(context: Context) {
         val key = prefs.getString(KEY_DEVICE_KEY, null) ?: return null
         val port = prefs.getInt(KEY_PORT, -1)
         if (host.isBlank() || key.isBlank() || port !in 1..65535) return null
-        return PairInfo(host, port, key)
+        return PairInfo(host, port, key, prefs.getString(KEY_NAME, null).orEmpty())
     }
 
     fun save(info: PairInfo) {
@@ -44,6 +44,7 @@ class TrustedPcRepository(context: Context) {
             .putString(KEY_HOST, info.host)
             .putInt(KEY_PORT, info.port)
             .putString(KEY_DEVICE_KEY, info.token)
+            .putString(KEY_NAME, info.name)
             .apply()
         _pc.value = info
     }
@@ -57,5 +58,6 @@ class TrustedPcRepository(context: Context) {
         const val KEY_HOST = "host"
         const val KEY_PORT = "port"
         const val KEY_DEVICE_KEY = "device_key"
+        const val KEY_NAME = "name"
     }
 }

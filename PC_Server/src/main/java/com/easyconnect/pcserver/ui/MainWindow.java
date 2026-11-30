@@ -3,6 +3,7 @@ package com.easyconnect.pcserver.ui;
 import com.easyconnect.pcserver.pairing.Pairing;
 import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.server.ServerListener;
+import com.easyconnect.pcserver.transfer.ReceiveLimit;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
@@ -26,6 +27,7 @@ import java.awt.Color;
 import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.text.DateFormat;
 import java.util.Date;
@@ -45,6 +47,7 @@ public final class MainWindow implements ServerListener {
     private final Consumer<Path> onSendFile;
     private final TrustedDevices trusted;
     private final Runnable onTrustChanged;
+    private final ReceiveLimit receiveLimit;
 
     private JFrame frame;
     private JLabel statusLabel;
@@ -60,13 +63,15 @@ public final class MainWindow implements ServerListener {
     private static final String CARD_CONNECTED = "connected";
 
     public MainWindow(Pairing pairing, Path filesDir, Runnable onQuit, Consumer<Path> onSendFile,
-                      TrustedDevices trusted, Runnable onTrustChanged) {
+                      TrustedDevices trusted, Runnable onTrustChanged,
+                      ReceiveLimit receiveLimit) {
         this.pairing = pairing;
         this.filesDir = filesDir;
         this.onQuit = onQuit;
         this.onSendFile = onSendFile;
         this.trusted = trusted;
         this.onTrustChanged = onTrustChanged;
+        this.receiveLimit = receiveLimit;
     }
 
     public void show() {
@@ -137,6 +142,12 @@ public final class MainWindow implements ServerListener {
         JButton manageDevices = new JButton("Trusted devices…");
         manageDevices.addActionListener(e -> showTrustedDevices());
 
+        JButton limit = new JButton(limitLabel());
+        limit.addActionListener(e -> {
+            chooseReceiveLimit();
+            limit.setText(limitLabel());
+        });
+
         // Window X = hide (daemon keeps running). This button stops the daemon.
         JButton quit = new JButton("Quit server");
         quit.addActionListener(e -> {
@@ -154,6 +165,7 @@ public final class MainWindow implements ServerListener {
         sendToPhone.setAlignmentX(0.5f);
         quit.setAlignmentX(0.5f);
         manageDevices.setAlignmentX(0.5f);
+        limit.setAlignmentX(0.5f);
         south.add(statusLabel);
         south.add(javax.swing.Box.createVerticalStrut(4));
         south.add(hintLabel);
@@ -163,6 +175,8 @@ public final class MainWindow implements ServerListener {
         south.add(sendToPhone);
         south.add(javax.swing.Box.createVerticalStrut(6));
         south.add(manageDevices);
+        south.add(javax.swing.Box.createVerticalStrut(6));
+        south.add(limit);
         south.add(javax.swing.Box.createVerticalStrut(6));
         south.add(quit);
 
@@ -184,6 +198,35 @@ public final class MainWindow implements ServerListener {
             }
         } catch (Exception e) {
             setStatus("Can't open folder: " + e.getMessage());
+        }
+    }
+
+    private String limitLabel() {
+        long mb = receiveLimit.megabytes();
+        return "Max receive size: " + (mb > 0 ? mb + " MB" : "no limit");
+    }
+
+    /** Asks for the largest file to accept from the phone. */
+    private void chooseReceiveLimit() {
+        Object answer = JOptionPane.showInputDialog(frame,
+                "Largest file to accept from the phone, in MB.\n0 means no limit.",
+                "Max receive size", JOptionPane.PLAIN_MESSAGE, null, null,
+                Long.toString(receiveLimit.megabytes()));
+        if (answer == null) {
+            return; // cancelled
+        }
+        try {
+            long mb = Long.parseLong(answer.toString().strip());
+            if (mb < 0 || mb > ReceiveLimit.MAX_MEGABYTES) {
+                throw new NumberFormatException();
+            }
+            receiveLimit.setMegabytes(mb);
+        } catch (NumberFormatException e) {
+            JOptionPane.showMessageDialog(frame,
+                    "Enter a whole number from 0 to " + ReceiveLimit.MAX_MEGABYTES + ".",
+                    "Max receive size", JOptionPane.ERROR_MESSAGE);
+        } catch (IOException e) {
+            setStatus("Couldn't save the limit: " + e.getMessage());
         }
     }
 

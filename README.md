@@ -1,7 +1,7 @@
 # PC Remote
 
-Control your PC from your phone — move the cursor, click, scroll, type, and send
-files. The phone pairs by **scanning a QR code** shown on the PC, so only your
+Control your PC from your phone — move the cursor, click, scroll, type, send
+files, and use it as a game controller with layouts you design. The phone pairs by **scanning a QR code** shown on the PC, so only your
 device can connect (other phones on the same Wi-Fi are locked out).
 
 ![alt text](https://raw.githubusercontent.com/Tiny-stack/easyconnectt/refs/heads/main/logo.png)
@@ -20,6 +20,12 @@ device can connect (other phones on the same Wi-Fi are locked out).
   left / double / right click, scroll buttons.
 - **Typing** — send text to the PC.
 - **File transfer** — push a file from the phone into `~/PC Remote Files/`.
+  Each side can set the largest file it will receive.
+- **Virtual controller** — built-in PS3, Xbox and keyboard + mouse layouts, or
+  build your own from buttons, joysticks, touchpads and triggers mapped to
+  keyboard, mouse or gamepad actions. See
+  [docs/CONTROLLER_LAYOUTS.md](docs/CONTROLLER_LAYOUTS.md). Gamepad actions need
+  a Linux PC; keyboard and mouse actions use `java.awt.Robot` elsewhere.
 - **QR pairing** — connection is gated by a per-session token embedded in the QR.
 - **Trusted devices** — scan once; the phone is remembered and the app reconnects automatically on launch.
 - **Small builds** — PC ships a jlink'd runtime (~52 MB vs ~300 MB JDK); Android

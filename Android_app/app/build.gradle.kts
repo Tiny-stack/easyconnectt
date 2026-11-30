@@ -117,4 +117,8 @@ dependencies {
 
     // Offline QR scanner (drop-in scanner activity + ScanContract).
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // Android's org.json is only a stub on the JVM; this is the real one for tests.
+    testImplementation("org.json:json:20240303")
 }
