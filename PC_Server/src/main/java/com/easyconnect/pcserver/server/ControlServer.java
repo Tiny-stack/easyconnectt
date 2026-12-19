@@ -1,5 +1,7 @@
 package com.easyconnect.pcserver.server;
 
+import com.easyconnect.pcserver.browse.FileBrowser;
+import com.easyconnect.pcserver.browse.FileBrowser.BrowseException;
 import com.easyconnect.pcserver.input.InputController;
 import com.easyconnect.pcserver.input.InputSession;
 import com.easyconnect.pcserver.net.Protocol;
@@ -36,6 +38,7 @@ public final class ControlServer {
     private final ServerListener listener;
     private final TrustedDevices trusted;
     private final ReceiveLimit receiveLimit;
+    private final FileBrowser browser;
     private final String computerName = computerName();
 
     private static final boolean DEBUG = Boolean.getBoolean("pcremote.debug");
@@ -63,8 +66,9 @@ public final class ControlServer {
 
     public ControlServer(String token, InputController input, FileReceiver files,
                          ServerListener listener, TrustedDevices trusted,
-                         ReceiveLimit receiveLimit) {
+                         ReceiveLimit receiveLimit, FileBrowser browser) {
         this.token = token;
+        this.browser = browser;
         this.receiveLimit = receiveLimit;
         this.trusted = trusted;
         this.input = input;
@@ -204,7 +208,7 @@ public final class ControlServer {
             String line;
             while (running.get() && (line = Protocol.readLine(in)) != null) {
                 link.lastHeardNanos = System.nanoTime();
-                dispatch(line, in, link);
+                dispatch(line, in, link, dataChannel);
             }
         } catch (IOException e) {
             // client dropped
@@ -287,6 +291,9 @@ public final class ControlServer {
         caps.add(Protocol.CAP_PUSH); // this server can send files to the phone
         caps.add(Protocol.CAP_KEYS);
         caps.add(Protocol.CAP_MAXFILE);
+        // Always offered; the PC's own switch decides whether a request is answered,
+        // so turning browsing on needs no reconnect.
+        caps.add(Protocol.CAP_BROWSE);
         if (input.supportsHorizontalScroll()) {
             caps.add(Protocol.CAP_HSCROLL);
         }
@@ -306,7 +313,8 @@ public final class ControlServer {
                 && (constantTimeEquals(token, parts[1]) || trusted.isTrusted(parts[1]));
     }
 
-    private void dispatch(String line, InputStream in, ClientLink link) throws IOException {
+    private void dispatch(String line, InputStream in, ClientLink link, boolean dataChannel)
+            throws IOException {
         if (line.isEmpty()) {
             return;
         }
@@ -336,11 +344,62 @@ public final class ControlServer {
             case "K"  -> input.type(line.length() > 2 ? line.substring(2) : "");
             case "PING" -> link.trySend(Protocol.PONG); // droppable; skipped during a push
             case Protocol.FILE -> receiveFile(p, in, link);
+            // Browsing runs on data channels only, so a long download never holds up input.
+            case Protocol.LS -> { if (dataChannel) browseList(p, link); }
+            case Protocol.GET -> { if (dataChannel) browseGet(p, link, false); }
+            case Protocol.GET_ZIP -> { if (dataChannel) browseGet(p, link, true); }
             case Protocol.MAXFILE -> link.maxReceiveBytes = Math.max(0, longAt(p, 1));
             // Acknowledgements for a PC -> phone push (see pushFile).
             case Protocol.PUSH_OK -> System.out.println("[push] phone saved: " + argAt(p, 1, "?"));
             case Protocol.PUSH_ERR -> listener.onError("phone couldn't save the file: " + argAt(p, 1, "?"));
             default -> { /* ignore unknown */ }
+        }
+    }
+
+    private void browseList(String[] p, ClientLink link) throws IOException {
+        try {
+            FileBrowser.Listing listing = browser.list(browser.resolve(argAt(p, 1, "")));
+            StringBuilder reply = new StringBuilder(Protocol.LS_OK).append(' ')
+                    .append(listing.entries().size()).append(listing.truncated() ? " more" : "");
+            for (FileBrowser.Entry e : listing.entries()) {
+                reply.append('\n').append(e.dir() ? 'd' : 'f').append(' ').append(e.size()).append(' ')
+                        .append(e.modifiedSeconds()).append(' ')
+                        .append(URLEncoder.encode(e.name(), StandardCharsets.UTF_8));
+            }
+            link.send(reply.toString());
+        } catch (BrowseException e) {
+            link.send(Protocol.LS_ERR + " " + e.code());
+        }
+    }
+
+    /** Sends a file, or a folder as a zip, to a phone that asked for it. */
+    private void browseGet(String[] p, ClientLink link, boolean zip) throws IOException {
+        Path temp = null;
+        try {
+            FileBrowser.Target target = browser.resolve(argAt(p, 1, ""));
+            Path file;
+            String name;
+            if (zip) {
+                temp = browser.zip(target);
+                file = temp;
+                name = FileBrowser.zipName(target);
+            } else {
+                file = target.real();
+                if (!Files.isRegularFile(file)) {
+                    throw new BrowseException("not-a-file");
+                }
+                name = file.getFileName().toString();
+            }
+            long size = Files.size(file);
+            link.sendFile(Protocol.GET_OK + " " + size + " " + URLEncoder.encode(name, StandardCharsets.UTF_8),
+                    file, size);
+            listener.onFileSent(zip ? target.real() : file);
+        } catch (BrowseException e) {
+            link.send(Protocol.GET_ERR + " " + e.code());
+        } finally {
+            if (temp != null) {
+                Files.deleteIfExists(temp);
+            }
         }
     }
 
@@ -455,6 +514,18 @@ public final class ControlServer {
                 out.flush();
             } catch (IOException ignored) {
                 // best effort
+            } finally {
+                writeLock.unlock();
+            }
+        }
+
+        /** A header line, then exactly {@code size} bytes of {@code file}, as one unbroken write. */
+        void sendFile(String header, Path file, long size) throws IOException {
+            writeLock.lock();
+            try (InputStream in = FileBrowser.open(file)) {
+                out.write((header + "\n").getBytes(StandardCharsets.UTF_8));
+                FileBrowser.copyExactly(in, out, size);
+                out.flush();
             } finally {
                 writeLock.unlock();
             }

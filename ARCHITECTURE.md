@@ -380,7 +380,21 @@ they're covered by JVM unit tests (`./gradlew testDebugUnitTest`). On the PC,
 
 ---
 
-## 9. Where to look when…
+## 9. File browsing
+
+The phone's *Browse PC files* screen (`browser/BrowserScreen`) lists and
+downloads through `RemoteClient.list` / `download`. Each call opens its own
+short-lived **data connection** (the one uploads use), so a listing or a long
+download never blocks input on the control connection. On the PC,
+`ControlServer` answers `LS` / `GET` / `GETZIP` only on data channels and hands
+every path to `FileBrowser.resolve`, the one gate that decides what is reachable
+(see [PROTOCOL.md](PROTOCOL.md#file-browsing-phone-browses-and-downloads-pc-files)).
+What is shared lives in `BrowseSettings`, a small file the PC window writes and
+the daemon re-reads per request, like `ReceiveLimit`.
+
+---
+
+## 10. Where to look when…
 
 | You want to change…                    | Start in |
 |----------------------------------------|----------|
@@ -394,6 +408,8 @@ they're covered by JVM unit tests (`./gradlew testDebugUnitTest`). On the PC,
 | The phone's socket read loop           | `RemoteClient.startReader` |
 | Background survival                    | `ConnectionService` + `PcRemoteApp` |
 | PC tray / window / process modes       | `App` + `ipc/` package |
+| What the phone may browse / path safety | `FileBrowser.resolve` + `BrowseSettings` |
+| The phone's file browser               | `browser/BrowserScreen` + `RemoteClient.list` / `download` |
 
 ---
 

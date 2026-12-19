@@ -15,6 +15,10 @@ public interface ServerListener {
 
     void onFileReceived(Path file);
 
+    /** A file, or a zipped folder, was sent to the phone because the phone asked for it. */
+    default void onFileSent(Path file) {
+    }
+
     default void onError(String message) {
         System.err.println("[server] " + message);
     }

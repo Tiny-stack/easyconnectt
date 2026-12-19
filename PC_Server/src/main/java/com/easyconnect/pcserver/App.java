@@ -1,5 +1,7 @@
 package com.easyconnect.pcserver;
 
+import com.easyconnect.pcserver.browse.BrowseSettings;
+import com.easyconnect.pcserver.browse.FileBrowser;
 import com.easyconnect.pcserver.input.InputController;
 import com.easyconnect.pcserver.ipc.DaemonIpc;
 import com.easyconnect.pcserver.ipc.GuiIpcClient;
@@ -88,7 +90,9 @@ public final class App {
         String token = Pairing.randomToken();
         ForwardingListener listener = new ForwardingListener();
         ControlServer server = new ControlServer(token, input, files, listener, trusted,
-                new ReceiveLimit(ReceiveLimit.defaultFile()));
+                new ReceiveLimit(ReceiveLimit.defaultFile()),
+                new FileBrowser(new BrowseSettings(BrowseSettings.defaultFile()),
+                        BrowseSettings.defaultTempDir()));
 
         int boundPort = server.start(port);
         Pairing pairing = Pairing.of(token, boundPort);

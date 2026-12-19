@@ -57,6 +57,14 @@ import java.nio.charset.StandardCharsets;
  *   client -> "PUSHOK &lt;savedName&gt;" | "PUSHERR &lt;reason&gt;"
  * The phone saves the file to its Downloads folder. Same framing as FILE, just
  * the other direction, so both peers reuse the read-N-bytes logic.
+ *
+ * File browsing (client -> server, on a data channel only; needs "browse"):
+ *   "LS &lt;path&gt;"     server -> "LSOK &lt;count&gt; [more]" then &lt;count&gt; lines
+ *                      "&lt;d|f&gt; &lt;size&gt; &lt;mtimeSeconds&gt; &lt;nameUrlEncoded&gt;"  | "LSERR &lt;why&gt;"
+ *   "GET &lt;path&gt;"    server -> "GETOK &lt;size&gt; &lt;nameUrlEncoded&gt;" then &lt;size&gt; raw bytes | "GETERR &lt;why&gt;"
+ *   "GETZIP &lt;path&gt;" the same for a folder, sent as a zip
+ * A path is "/" or "/"-separated URL-encoded names, relative to the one folder
+ * the user shares on the PC. Browsing is off until the user turns it on.
  * </pre>
  */
 public final class Protocol {
@@ -71,6 +79,15 @@ public final class Protocol {
     public static final String PUSH     = "PUSH";     // PC -> phone file transfer
     public static final String PUSH_OK  = "PUSHOK";
     public static final String PUSH_ERR = "PUSHERR";
+
+    // File browsing (data channel only). See the class docs.
+    public static final String LS = "LS";
+    public static final String LS_OK = "LSOK";
+    public static final String LS_ERR = "LSERR";
+    public static final String GET = "GET";
+    public static final String GET_ZIP = "GETZIP";
+    public static final String GET_OK = "GETOK";
+    public static final String GET_ERR = "GETERR";
 
     /** Client -> server: "MAXFILE <bytes>", the largest push the phone accepts (0 = no limit). */
     public static final String MAXFILE = "MAXFILE";
@@ -88,7 +105,7 @@ public final class Protocol {
     public static final String KEY_FIELD = "key=";
 
     /** Current wire-protocol version, advertised in the handshake. */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     // Capability tokens advertised in the handshake. Add new ones here as
     // features land (e.g. "video"); older peers simply ignore
@@ -100,6 +117,7 @@ public final class Protocol {
     public static final String CAP_KEYS    = "keys";  // KD / KU / RESET and X1/X2 mouse buttons
     public static final String CAP_GAMEPAD = "gamepad"; // PAD / GB / GS / GT
     public static final String CAP_MAXFILE = "maxfile"; // MAXFILE, and maxfile= in the OK reply
+    public static final String CAP_BROWSE = "browse";   // LS / GET / GETZIP (the PC may still have it switched off)
 
     /** URI scheme encoded into the pairing QR: {@code tcr://host:port/tokenHex}. */
     public static final String QR_SCHEME = "tcr";

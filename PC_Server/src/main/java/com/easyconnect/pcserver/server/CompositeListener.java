@@ -32,5 +32,6 @@ public final class CompositeListener implements ServerListener {
     @Override public void onClientRejected(String remote) { each(t -> t.onClientRejected(remote)); }
     @Override public void onClientDisconnected(String remote) { each(t -> t.onClientDisconnected(remote)); }
     @Override public void onFileReceived(Path file) { each(t -> t.onFileReceived(file)); }
+    @Override public void onFileSent(Path file) { each(t -> t.onFileSent(file)); }
     @Override public void onError(String message) { each(t -> t.onError(message)); }
 }

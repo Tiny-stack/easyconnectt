@@ -21,6 +21,10 @@ device can connect (other phones on the same Wi-Fi are locked out).
 - **Typing** — send text to the PC.
 - **File transfer** — push a file from the phone into `~/PC Remote Files/`.
   Each side can set the largest file it will receive.
+- **Browse PC files** — look through a folder on the PC from the phone and
+  download files, or whole folders as a zip. Off until you turn it on in the PC
+  window; the phone can only see the one folder you pick, and hidden files stay
+  hidden unless you allow them.
 - **Virtual controller** — built-in PS3, Xbox and keyboard + mouse layouts, or
   build your own from buttons, joysticks, touchpads and triggers mapped to
   keyboard, mouse or gamepad actions. See

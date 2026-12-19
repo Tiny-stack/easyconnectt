@@ -1,5 +1,6 @@
 package com.easyconnect.pcserver.ipc;
 
+import com.easyconnect.pcserver.browse.BrowseSettings;
 import com.easyconnect.pcserver.pairing.Pairing;
 import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.server.ServerListener;
@@ -67,6 +68,7 @@ public final class GuiIpcClient {
             case "REJECTED" -> withWindow(w -> w.onClientRejected(rest));
             case "DISCONNECTED" -> withWindow(w -> w.onClientDisconnected(rest));
             case "FILE" -> withWindow(w -> w.onFileReceived(Path.of(rest)));
+            case "SENT" -> withWindow(w -> w.onFileSent(Path.of(rest)));
             case "ERROR" -> withWindow(w -> w.onError(rest));
             case "CLOSE" -> System.exit(0); // tray toggled us off — exit, freeing this process's AWT
             default -> { /* ignore unknown verbs (forward-compat) */ }
@@ -85,7 +87,8 @@ public final class GuiIpcClient {
         Pairing pairing = Pairing.of(token, port);
         window = new MainWindow(pairing, filesDir, this::sendQuit, this::sendFileToPhone,
                 new TrustedDevices(TrustedDevices.defaultFile()), this::sendTrustChanged,
-                new ReceiveLimit(ReceiveLimit.defaultFile()));
+                new ReceiveLimit(ReceiveLimit.defaultFile()),
+                new BrowseSettings(BrowseSettings.defaultFile()));
         window.show();
     }
 

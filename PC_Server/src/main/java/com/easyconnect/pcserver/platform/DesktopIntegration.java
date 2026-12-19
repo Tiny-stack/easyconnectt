@@ -68,6 +68,9 @@ public final class DesktopIntegration {
             @Override public void onFileReceived(Path file) {
                 notifySend("File received", String.valueOf(file.getFileName()));
             }
+            @Override public void onFileSent(Path file) {
+                notifySend("File sent to phone", String.valueOf(file.getFileName()));
+            }
             @Override public void onError(String message) { }
         };
     }

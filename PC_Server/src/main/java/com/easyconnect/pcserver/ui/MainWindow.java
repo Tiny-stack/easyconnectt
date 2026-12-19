@@ -1,5 +1,6 @@
 package com.easyconnect.pcserver.ui;
 
+import com.easyconnect.pcserver.browse.BrowseSettings;
 import com.easyconnect.pcserver.pairing.Pairing;
 import com.easyconnect.pcserver.pairing.TrustedDevices;
 import com.easyconnect.pcserver.server.ServerListener;
@@ -9,6 +10,7 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -48,6 +50,7 @@ public final class MainWindow implements ServerListener {
     private final TrustedDevices trusted;
     private final Runnable onTrustChanged;
     private final ReceiveLimit receiveLimit;
+    private final BrowseSettings browseSettings;
 
     private JFrame frame;
     private JLabel statusLabel;
@@ -64,7 +67,7 @@ public final class MainWindow implements ServerListener {
 
     public MainWindow(Pairing pairing, Path filesDir, Runnable onQuit, Consumer<Path> onSendFile,
                       TrustedDevices trusted, Runnable onTrustChanged,
-                      ReceiveLimit receiveLimit) {
+                      ReceiveLimit receiveLimit, BrowseSettings browseSettings) {
         this.pairing = pairing;
         this.filesDir = filesDir;
         this.onQuit = onQuit;
@@ -72,6 +75,7 @@ public final class MainWindow implements ServerListener {
         this.trusted = trusted;
         this.onTrustChanged = onTrustChanged;
         this.receiveLimit = receiveLimit;
+        this.browseSettings = browseSettings;
     }
 
     public void show() {
@@ -148,6 +152,9 @@ public final class MainWindow implements ServerListener {
             limit.setText(limitLabel());
         });
 
+        JButton browsing = new JButton("File browsing…");
+        browsing.addActionListener(e -> showBrowseSettings());
+
         // Window X = hide (daemon keeps running). This button stops the daemon.
         JButton quit = new JButton("Quit server");
         quit.addActionListener(e -> {
@@ -166,6 +173,7 @@ public final class MainWindow implements ServerListener {
         quit.setAlignmentX(0.5f);
         manageDevices.setAlignmentX(0.5f);
         limit.setAlignmentX(0.5f);
+        browsing.setAlignmentX(0.5f);
         south.add(statusLabel);
         south.add(javax.swing.Box.createVerticalStrut(4));
         south.add(hintLabel);
@@ -177,6 +185,8 @@ public final class MainWindow implements ServerListener {
         south.add(manageDevices);
         south.add(javax.swing.Box.createVerticalStrut(6));
         south.add(limit);
+        south.add(javax.swing.Box.createVerticalStrut(6));
+        south.add(browsing);
         south.add(javax.swing.Box.createVerticalStrut(6));
         south.add(quit);
 
@@ -228,6 +238,85 @@ public final class MainWindow implements ServerListener {
         } catch (IOException e) {
             setStatus("Couldn't save the limit: " + e.getMessage());
         }
+    }
+
+    /** Whether, and where, the phone may browse and download this PC's files. */
+    private void showBrowseSettings() {
+        BrowseSettings.Snapshot now = browseSettings.read();
+        Path[] root = {now.root()};
+
+        JCheckBox enabled = new JCheckBox("Let my phone browse and download files from this PC",
+                now.enabled());
+        JLabel folder = new JLabel(root[0].toString());
+        JButton change = new JButton("Change folder…");
+        JCheckBox hidden = new JCheckBox("Include hidden files and folders (such as .ssh and .config)",
+                now.showHidden());
+        JLabel note = new JLabel("<html>Only your paired phone can do this, and only inside the "
+                + "folder above. Files travel over your local network without encryption, so "
+                + "turn this off on a Wi-Fi you don't trust.</html>");
+        note.setForeground(new Color(0x66, 0x66, 0x66));
+
+        Runnable save = () -> {
+            try {
+                browseSettings.write(new BrowseSettings.Snapshot(
+                        enabled.isSelected(), root[0], hidden.isSelected()));
+            } catch (IOException ex) {
+                setStatus("Couldn't save the setting: " + ex.getMessage());
+            }
+            change.setEnabled(enabled.isSelected());
+            hidden.setEnabled(enabled.isSelected());
+        };
+        enabled.addActionListener(e -> save.run());
+        hidden.addActionListener(e -> {
+            if (hidden.isSelected() && JOptionPane.showConfirmDialog(frame,
+                    "Hidden folders often hold passwords, keys and browser data.\n"
+                            + "Let the phone see and download them?",
+                    "Hidden files", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) {
+                hidden.setSelected(false);
+            }
+            save.run();
+        });
+        change.addActionListener(e -> {
+            JFileChooser chooser = new JFileChooser(root[0].toFile());
+            chooser.setDialogTitle("Folder the phone may browse");
+            chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            Path picked = chooser.getSelectedFile().toPath();
+            if (picked.getParent() == null && JOptionPane.showConfirmDialog(frame,
+                    "That is a whole drive. The phone could download anything on it.\nUse it anyway?",
+                    "Whole drive", JOptionPane.OK_CANCEL_OPTION,
+                    JOptionPane.WARNING_MESSAGE) != JOptionPane.OK_OPTION) {
+                return;
+            }
+            root[0] = picked;
+            folder.setText(picked.toString());
+            save.run();
+        });
+
+        JDialog dialog = new JDialog(frame, "File browsing", true);
+        JButton close = new JButton("Close");
+        close.addActionListener(e -> dialog.dispose());
+        JPanel body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        body.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+        for (java.awt.Component c : new java.awt.Component[]{
+                enabled, javax.swing.Box.createVerticalStrut(10),
+                new JLabel("Folder the phone can see:"), folder, change,
+                javax.swing.Box.createVerticalStrut(10), hidden,
+                javax.swing.Box.createVerticalStrut(10), note,
+                javax.swing.Box.createVerticalStrut(12), close}) {
+            ((javax.swing.JComponent) c).setAlignmentX(0f);
+            body.add(c);
+        }
+        change.setEnabled(now.enabled());
+        hidden.setEnabled(now.enabled());
+        dialog.setContentPane(body);
+        dialog.setSize(460, 330);
+        dialog.setLocationRelativeTo(frame);
+        dialog.setVisible(true);
     }
 
     /** Lists remembered phones; lets the user forget one or all of them. */
@@ -365,6 +454,11 @@ public final class MainWindow implements ServerListener {
     @Override
     public void onFileReceived(Path file) {
         setStatus("Received: " + file.getFileName());
+    }
+
+    @Override
+    public void onFileSent(Path file) {
+        setStatus("Sent to phone: " + file.getFileName());
     }
 
     @Override

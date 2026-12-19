@@ -56,6 +56,14 @@ public final class ForwardingListener implements ServerListener {
     }
 
     @Override
+    public void onFileSent(Path file) {
+        System.out.println("[server] file sent: " + file);
+        if (delegate != null) {
+            delegate.onFileSent(file);
+        }
+    }
+
+    @Override
     public void onError(String message) {
         System.err.println("[server] " + message);
         if (delegate != null) {

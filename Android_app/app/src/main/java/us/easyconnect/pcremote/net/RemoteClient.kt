@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -311,6 +313,128 @@ class RemoteClient(
         }
 
     /**
+     * Opens a data connection like [sendFile]'s, runs [block] on it and closes it.
+     * Browsing uses these so a folder listing or a big download never holds up the
+     * mouse on the control connection.
+     */
+    private inline fun <T> withDataSocket(block: (Socket, InputStream, OutputStream) -> T): T {
+        val info = pairInfo ?: throw IOException("not connected")
+        val s = Socket()
+        try {
+            s.tcpNoDelay = true
+            s.keepAlive = true
+            s.connect(InetSocketAddress(info.host, info.port), 5000)
+            s.soTimeout = 10_000
+            val o = s.getOutputStream()
+            val i = s.getInputStream()
+            o.write((Protocol.helloData(info.token) + "\n").toByteArray(StandardCharsets.UTF_8))
+            o.flush()
+            val ok = Protocol.readLine(i)
+            if (ok == null || !ok.startsWith("OK")) throw IOException("The PC refused the connection")
+            return block(s, i, o)
+        } finally {
+            try {
+                s.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Lists a folder on the PC. [path] comes from [Protocol.browsePath]. */
+    @Throws(IOException::class)
+    suspend fun list(path: String): Listing = withContext(Dispatchers.IO) {
+        val job = coroutineContext[Job]
+        withDataSocket { s, i, o ->
+            // Cancelling (leaving the folder) must stop a read that is blocked.
+            val handle = job?.invokeOnCompletion { if (it != null) closeSocket(s) }
+            try {
+                o.write((Protocol.list(path) + "\n").toByteArray(StandardCharsets.UTF_8))
+                o.flush()
+                val head = (Protocol.readLine(i) ?: throw IOException("The PC didn't answer")).split(' ')
+                when (head[0]) {
+                    "LSOK" -> {
+                        val count = head.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..MAX_LISTING }
+                            ?: throw IOException("Unreadable reply from the PC")
+                        val entries = ArrayList<RemoteEntry>(count)
+                        repeat(count) {
+                            val line = Protocol.readLine(i) ?: throw IOException("The listing was cut short")
+                            Protocol.parseEntry(line)?.let(entries::add)
+                        }
+                        Listing(entries, truncated = "more" in head)
+                    }
+                    "LSERR" -> throw BrowseException(head.getOrElse(1) { "error" })
+                    else -> throw IOException("Unreadable reply from the PC")
+                }
+            } finally {
+                handle?.dispose()
+            }
+        }
+    }
+
+    /**
+     * Downloads a file (or, with [zip], a folder as a zip) from the PC into this
+     * phone's Downloads folder.
+     *
+     * @param onProgress bytes saved so far and the total, once the PC has started
+     *   sending. A folder is zipped first, so that can take a while.
+     * @return the name it was saved under. Cancelling the coroutine stops it and
+     *   removes the partial file.
+     */
+    @Throws(IOException::class)
+    suspend fun download(
+        path: String,
+        zip: Boolean,
+        onProgress: (saved: Long, total: Long) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val job = coroutineContext[Job]
+        withDataSocket { s, i, o ->
+            val handle = job?.invokeOnCompletion { if (it != null) closeSocket(s) }
+            try {
+                o.write(((if (zip) Protocol.getZip(path) else Protocol.get(path)) + "\n")
+                    .toByteArray(StandardCharsets.UTF_8))
+                o.flush()
+                s.soTimeout = 0 // zipping a big folder can take minutes
+                val head = (Protocol.readLine(i) ?: throw IOException("The PC didn't answer")).split(' ')
+                when (head[0]) {
+                    "GETOK" -> Unit
+                    "GETERR" -> throw BrowseException(head.getOrElse(1) { "error" })
+                    else -> throw IOException("Unreadable reply from the PC")
+                }
+                val size = head.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0 }
+                    ?: throw IOException("Unreadable reply from the PC")
+                val name = head.getOrNull(2)?.let { decodeFileName(it) }
+                    ?: throw IOException("Unreadable reply from the PC")
+                val limit = receiveLimitBytes()
+                if (limit > 0 && size > limit) throw BrowseException("over-limit")
+                s.soTimeout = 30_000 // once bytes flow, a stall means the link is gone
+                onProgress(0L, size)
+                val saved = saveToDownloads(name, i, size) { onProgress(it, size) }
+                _received.tryEmit(saved)
+                saved
+            } finally {
+                handle?.dispose()
+            }
+        }
+    }
+
+    /** A file name from the PC, made safe to use as a plain name. */
+    private fun decodeFileName(encoded: String): String? {
+        val name = try {
+            URLDecoder.decode(encoded, "UTF-8")
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        return name.replace('/', '_').replace('\\', '_').trim().ifEmpty { null }
+    }
+
+    private fun closeSocket(s: Socket) {
+        try {
+            s.close()
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
      * Liveness watchdog. Sends a PING every [HEARTBEAT_MS] and, if the PC hasn't
      * said anything for [SILENCE_LIMIT_MS], declares the link dead.
      *
@@ -422,7 +546,12 @@ class RemoteClient(
      * Reads all bytes regardless of write success so the socket doesn't desync.
      * @return the display name saved.
      */
-    private fun saveToDownloads(name: String, input: InputStream, size: Long): String {
+    private fun saveToDownloads(
+        name: String,
+        input: InputStream,
+        size: Long,
+        onProgress: ((Long) -> Unit)? = null,
+    ): String {
         var target: OutputStream? = null
         var uri: Uri? = null
         var legacyFile: File? = null
@@ -456,6 +585,7 @@ class RemoteClient(
             // connection.
             val buf = ByteArray(64 * 1024)
             var remaining = size
+            var lastPct = -1
             while (remaining > 0) {
                 val toRead = minOf(buf.size.toLong(), remaining).toInt()
                 val n = input.read(buf, 0, toRead)
@@ -463,6 +593,14 @@ class RemoteClient(
                 // connection, so let it propagate.
                 if (n < 0) throw IOException("stream ended early")
                 remaining -= n
+                if (onProgress != null) {
+                    // Whole-percent steps only, so a huge file can't flood the UI.
+                    val pct = (((size - remaining) * 100) / size).toInt()
+                    if (pct != lastPct) {
+                        lastPct = pct
+                        onProgress(size - remaining)
+                    }
+                }
                 // Receiving bytes IS proof the PC is alive (the reader is stuck in
                 // this loop, not reading lines, for the whole transfer).
                 lastHeardNanos = System.nanoTime()
@@ -475,6 +613,13 @@ class RemoteClient(
                 }
             }
             if (writeError == null) target?.flush()
+        } catch (e: Exception) {
+            // The connection died (or the user cancelled) part-way: don't leave a
+            // half-written entry in Downloads.
+            try { target?.close() } catch (_: Exception) {}
+            target = null
+            cleanup(uri, legacyFile)
+            throw e
         } finally {
             try { target?.close() } catch (_: Exception) {}
         }
@@ -552,6 +697,9 @@ class RemoteClient(
          * disconnect a perfectly good session.
          */
         const val SILENCE_LIMIT_MS = 15_000L
+
+        /** More entries than a PC will send; anything above is a broken reply. */
+        const val MAX_LISTING = 20_000
 
         const val BYTES_PER_MB = 1024L * 1024
         const val SEND_FAILED = "Send failed"

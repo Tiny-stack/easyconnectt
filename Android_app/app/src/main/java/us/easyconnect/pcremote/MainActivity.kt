@@ -67,6 +67,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import us.easyconnect.pcremote.browser.BrowserScreen
 import us.easyconnect.pcremote.controller.LayoutRepository
 import us.easyconnect.pcremote.controller.model.ControllerLayout
 import us.easyconnect.pcremote.controller.ui.ControllerScreen
@@ -143,6 +144,8 @@ private fun RootScreen(
     // Also usable unconnected, to build layouts.
     var showLayouts by remember { mutableStateOf(false) }
     var openLayout by remember { mutableStateOf<OpenLayout?>(null) }
+    // The PC's files; only meaningful while connected.
+    var showBrowser by remember { mutableStateOf(false) }
 
     // Run the keep-alive foreground service exactly while connected.
     val connected = state is ConnState.Connected
@@ -203,6 +206,12 @@ private fun RootScreen(
         return
     }
 
+    val connectedInfo = (state as? ConnState.Connected)?.info
+    if (showBrowser && connectedInfo != null) {
+        BrowserScreen(client = client, pcName = connectedInfo.name, onBack = { showBrowser = false })
+        return
+    }
+
     if (showLayouts) {
         LayoutListScreen(
             repo = layouts,
@@ -218,7 +227,8 @@ private fun RootScreen(
             pc = s.info,
             settingsRepo = settingsRepo,
             onOpenSettings = { showSettings = true },
-            onOpenController = { showLayouts = true }
+            onOpenController = { showLayouts = true },
+            onOpenBrowser = { showBrowser = true }
         )
         else -> PairScreen(
             state = s,
@@ -493,7 +503,8 @@ private fun TouchpadScreen(
     pc: PairInfo,
     settingsRepo: SettingsRepository,
     onOpenSettings: () -> Unit,
-    onOpenController: () -> Unit
+    onOpenController: () -> Unit,
+    onOpenBrowser: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -569,6 +580,17 @@ private fun TouchpadScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("🎮  Game controller & custom layouts")
+        }
+
+        // Older PC servers don't have this; the PC itself can still have it switched off.
+        if (Protocol.CAP_BROWSE in client.server.caps) {
+            OutlinedButton(
+                onClick = onOpenBrowser,
+                enabled = upload == null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("📁  Browse PC files")
+            }
         }
 
         Spacer(Modifier.height(10.dp))
@@ -848,7 +870,7 @@ private data class Upload(
 )
 
 /** 1.2 KB / 3.4 MB / 1.1 GB — keeps the progress line readable. */
-private fun formatBytes(n: Long): String = when {
+internal fun formatBytes(n: Long): String = when {
     n >= 1_000_000_000 -> String.format("%.1f GB", n / 1_000_000_000.0)
     n >= 1_000_000 -> String.format("%.1f MB", n / 1_000_000.0)
     n >= 1_000 -> String.format("%.1f KB", n / 1_000.0)

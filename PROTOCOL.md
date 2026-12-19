@@ -40,13 +40,16 @@ server -> DENIED               (wrong token; server closes the socket)
   version + comma-separated capabilities that follow. This is the forward-compat
   rule: a newer server advertising extra capabilities (e.g. `video`, `gamepad`)
   never looks "denied" to an older client — it just ignores caps it doesn't know.
-- Current version is **`v4`**. Capabilities advertised today:
+- Current version is **`v5`**. Capabilities advertised today:
   - `input`, `file`, `push` — pointer/text input and file transfer both ways.
   - `maxfile` — [receive size limits](#receive-size-limits-and-computer-name).
   - `keys` — `KD` / `KU` / `RESET` and the `X1` / `X2` mouse buttons.
   - `hscroll` — horizontal scroll; only with the Linux uinput backend, since
     `java.awt.Robot` has no horizontal wheel.
   - `gamepad` — the virtual gamepad commands; only with the Linux uinput backend.
+  - `browse` — [file browsing](#file-browsing-phone-browses-and-downloads-pc-files).
+    Always advertised by a server that has it; whether it answers is the PC
+    user's choice.
 
   Add new capability tokens here as features land, and gate optional features on
   the peer advertising them. (An older server treats an unknown mouse button as a
@@ -135,6 +138,50 @@ server -> FILEOK <savedName>      (saved to ~/PC Remote Files/)
 server -> FILEERR <reason>        (on failure; connection then dropped)
 ```
 
+## File browsing (phone browses and downloads PC files)
+
+The phone can list the PC's folders and download from them. It is **off until
+the PC's user turns it on** (PC window → *File browsing…*), and then only the one
+folder they chose is reachable. The commands are accepted **only on a data
+channel** (a second connection whose `HELLO` carries `data`, the same one used
+for uploads), so a long download never holds up mouse and keyboard input.
+
+```
+client -> LS <path>
+server -> LSOK <count> [more]
+server -> <d|f> <sizeBytes> <mtimeSeconds> <nameUrlEncoded>     (count lines)
+       |  LSERR <reason>
+
+client -> GET <path>                  a file
+client -> GETZIP <path>               a folder, sent as <name>.zip
+server -> GETOK <sizeBytes> <nameUrlEncoded>
+server -> <sizeBytes raw bytes>
+       |  GETERR <reason>
+```
+
+- A **path** is `/` (the shared folder itself) or `/` before each URL-encoded
+  name, e.g. `/Documents/My+Reports`. Each name is decoded on its own, so an
+  encoded `/` can never act as a separator. It is relative to the shared folder;
+  the phone never sees an absolute PC path.
+- `more` means the folder held over 5000 entries and only that many were sent.
+- For `GETZIP` the PC builds the zip first, so `GETOK` can take a while; the
+  size is exact. It refuses folders over 4 GB or 50,000 files (`too-large`).
+- After one reply the phone closes the data channel.
+- Reasons: `disabled`, `unavailable` (the shared folder is gone), `bad-path`,
+  `not-found`, `denied`, `not-a-folder`, `not-a-file`, `too-large`, `error`.
+
+What the PC enforces, whatever the phone sends:
+
+- Every path is resolved to its real location (following symlinks) and refused
+  unless it is still inside the shared folder. `..`, empty and absolute names,
+  backslashes, NULs and (on Windows) `:` are `bad-path`.
+- Hidden files and folders (names starting with `.`, or hidden on Windows) are
+  unreachable unless the user allowed them, whether named directly or reached
+  through a link. They are not listed.
+- Links that lead out of the folder, broken links, and non-regular files are not
+  listed, and a zip leaves out all links.
+- The PC raises a notification for each file it sends.
+
 ## Receive size limits and computer name
 
 Each side may cap the size of file it accepts; by default neither does.
@@ -154,7 +201,7 @@ Each side may cap the size of file it accepts; by default neither does.
 
 - Current MVP is plaintext on the LAN, gated by the session token — enough to
   keep other devices out, but not encrypted.
-- **Trusted devices (future):** persist the token (or a long-lived per-device
-  key) on the phone so a paired device can auto-reconnect without rescanning.
+- **File browsing sends file contents unencrypted.** That is why it is off by
+  default and limited to one folder.
 - **Encryption (future):** wrap the socket in TLS, or do an ECDH handshake keyed
   by a secret embedded in the QR, to defend against a LAN eavesdropper.

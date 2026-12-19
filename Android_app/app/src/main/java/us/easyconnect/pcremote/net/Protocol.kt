@@ -51,7 +51,7 @@ object Protocol {
     const val MIDDLE = "M"
 
     /** Wire-protocol version this client speaks. */
-    const val VERSION = 4
+    const val VERSION = 5
 
     // Capability tokens the server may advertise; check membership before using
     // a feature so this client stays compatible with older/newer servers.
@@ -62,6 +62,7 @@ object Protocol {
     const val CAP_PUSH = "push"          // server can send files to this phone
     const val CAP_KEYS = "keys"          // key down/up, extra mouse buttons, RESET
     const val CAP_GAMEPAD = "gamepad"    // virtual gamepad (Linux server)
+    const val CAP_BROWSE = "browse"      // LS / GET / GETZIP (the PC may still have it switched off)
 
     /** Tells the PC the largest file we accept, in bytes (0 = no limit). */
     fun maxFile(bytes: Long) = "MAXFILE $bytes"
@@ -87,6 +88,12 @@ object Protocol {
      * a big upload never blocks the control connection's mouse/keyboard traffic.
      */
     fun helloData(token: String) = "HELLO $token v$VERSION data"
+
+    private fun decodeExact(encoded: String): String? = try {
+        URLDecoder.decode(encoded, "UTF-8").ifEmpty { null }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
 
     private fun decodeName(encoded: String): String? = try {
         URLDecoder.decode(encoded, "UTF-8").trim().ifEmpty { null }
@@ -135,6 +142,35 @@ object Protocol {
     fun padStick(side: String, x: Int, y: Int) = "GS $side $x $y"
     fun padTrigger(side: String, value: Int) = "GT $side $value"
     const val RESET = "RESET"
+
+    // File browsing, on a data connection (see PROTOCOL.md). Paths are relative to
+    // the one folder the user shares on the PC.
+    fun list(path: String) = "LS $path"
+    fun get(path: String) = "GET $path"
+    fun getZip(path: String) = "GETZIP $path"
+
+    /** "/" for the top, else "/" before each URL-encoded name. */
+    fun browsePath(names: List<String>): String =
+        if (names.isEmpty()) "/" else names.joinToString("") { "/" + URLEncoder.encode(it, "UTF-8") }
+
+    /**
+     * Parses one line of an LSOK reply, "<d|f> <size> <mtimeSeconds> <nameEncoded>".
+     * @return null if the line is malformed, or names something that isn't a plain name.
+     */
+    fun parseEntry(line: String): RemoteEntry? {
+        val p = line.split(' ', limit = 4)
+        if (p.size != 4) return null
+        val isDir = when (p[0]) {
+            "d" -> true
+            "f" -> false
+            else -> return null
+        }
+        val size = p[1].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        val modified = p[2].toLongOrNull() ?: return null
+        val name = decodeExact(p[3]) ?: return null
+        if ('/' in name || '\\' in name || name == "." || name == "..") return null
+        return RemoteEntry(name, isDir, size, modified)
+    }
 
     /** Reads one UTF-8 line (up to '\n') straight from the socket stream. */
     fun readLine(input: InputStream): String? {

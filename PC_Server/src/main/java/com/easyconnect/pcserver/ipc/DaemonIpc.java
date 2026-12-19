@@ -231,6 +231,11 @@ public final class DaemonIpc implements ServerListener, AutoCloseable {
     }
 
     @Override
+    public void onFileSent(Path file) {
+        broadcast("SENT " + file);
+    }
+
+    @Override
     public void onError(String message) {
         broadcast("ERROR " + message);
     }
